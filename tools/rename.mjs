@@ -3,11 +3,15 @@
 // the project code BFW collides with existing objects there.
 //
 //   node tools/rename.mjs --code XY [--letter Y] [--from BFW] [--from-letter Z] [--dry-run]
+//   node tools/rename.mjs --namespace /ABCD/ [--code XY] [--from BFW] [--from-letter Z] [--dry-run]
 //   node tools/rename.mjs --map renames.json [--dry-run]
 //
 // --code replaces the project code in all names: ZCL_BFW_ → ZCL_XY_, ZBP_BFW_ → ZBP_XY_, ZBFW_ → ZXY_, the message
 // class ZBFW → ZXY and the package $ZBFW → $ZXY. --letter changes the customer namespace letter (Z or Y) at the
 // same time. --from and --from-letter name the current code and letter, for a repository that was renamed before.
+// --namespace puts an own namespace in the place of the letter: ZCL_BFW_ → /ABCD/CL_BFW_, ZBFW → /ABCD/BFW. The
+// slashes may be left out, because Git Bash on Windows takes /ABCD/ for a file path. A repository in a namespace
+// cannot be renamed again; start from a fresh clone instead.
 // --map renames single objects; the file maps old names to new names, e.g. {"ZCL_BFW_FACTORY": "ZCL_BFW_FACTORIES"}.
 // A CDS name that the sources write in mixed case gets the spelling of the new name in that file.
 //
@@ -37,15 +41,15 @@ function parseArguments(argv) {
     const argument = argv[index];
     if (argument === '--dry-run') {
       options.dryRun = true;
-    } else if (['--code', '--letter', '--from', '--from-letter', '--map'].includes(argument)) {
+    } else if (['--code', '--letter', '--namespace', '--from', '--from-letter', '--map'].includes(argument)) {
       options[argument.slice(2)] = argv[index + 1];
       index += 1;
     } else {
       throw new Error(`Unknown argument ${argument}`);
     }
   }
-  if (!options.code && !options.map) {
-    throw new Error('Pass --code <new project code> or --map <file with old and new names>');
+  if (!options.code && !options.map && !('namespace' in options)) {
+    throw new Error('Pass --code <new project code>, --namespace <namespace> or --map <file with old and new names>');
   }
   for (const code of [options.code, options.from].filter(Boolean)) {
     if (!/^[A-Z][A-Z0-9]{0,12}$/i.test(code)) {
@@ -57,6 +61,21 @@ function parseArguments(argv) {
       throw new Error('The namespace letter is Z or Y');
     }
   }
+  // What the new names start with
+  options.prefix = options.letter.toUpperCase();
+  if ('namespace' in options) {
+    const { namespace = '' } = options;
+    const [, name] = /^\/?([A-Z][A-Z0-9]{2,7})\/?$/i.exec(namespace) ?? [];
+    if (!name) {
+      throw new Error(`--namespace ${namespace}: a namespace has three to eight letters and digits `
+        + 'and starts with a letter, e.g. /ABCD/ or ABCD');
+    }
+    if (argv.includes('--letter')) {
+      throw new Error('Pass either --letter or --namespace');
+    }
+    options.prefix = `/${name.toUpperCase()}/`;
+    options.code ??= options.from;
+  }
   return options;
 }
 
@@ -65,7 +84,8 @@ const nameCharacter = '[A-Za-z0-9_$]';
 
 // Inside a longer name, an object name starts only after the prefix of a local class (lsc_zbfw_r_demoorder) and after
 // an encoded slash in the links of a behavior definition (%2Fzbfw_r_demoorder)
-const nameStart = `(?:(?<!${nameCharacter})|(?<=\\bl[a-z]{2,3}_)|(?<=%2F))`;
+const localClassPrefix = '\\bl[a-z]{2,3}_';
+const nameStart = `(?:(?<!${nameCharacter})|(?<=${localClassPrefix})|(?<=%2F))`;
 
 // ABAP names are in lower or upper case; only CDS names mix both, e.g. ZBFW_R_DemoOrder
 function keepCase(original, replacement) {
@@ -75,6 +95,20 @@ function keepCase(original, replacement) {
   return original === original.toUpperCase() ? replacement.toUpperCase() : replacement;
 }
 
+// Writes the new name in the form its place needs
+function fitName(newName, oldName, textBefore) {
+  const name = keepCase(oldName, newName);
+  // Local packages and local classes have no namespace
+  if (name.startsWith('$') || new RegExp(`${localClassPrefix}$`, 'i').test(textBefore)) {
+    return name.replace(/\/.*\//, '');
+  }
+  // The links of a behavior definition encode the slashes of a namespace, twice where the name is part of a parameter
+  if (textBefore.endsWith('%2F')) {
+    return name.replaceAll('/', '%252f');
+  }
+  return textBefore.endsWith('./') ? name.replaceAll('/', '%2F') : name;
+}
+
 function buildRules(options) {
   const rules = [];
   if (options.map) {
@@ -82,19 +116,19 @@ function buildRules(options) {
     for (const [oldName, newName] of Object.entries(renames)) {
       rules.push({
         pattern: new RegExp(`${nameStart}${escape(oldName)}(?!${nameCharacter})`, 'gi'),
-        replace: (match) => keepCase(match, newName),
+        replace: (match, offset, line) => fitName(newName, match, line.slice(0, offset)),
       });
     }
   }
   if (options.code) {
-    const letter = options.letter.toUpperCase();
     const code = options.code.toUpperCase();
     // A name starts with the letter, for some object types an abbreviation such as CL_ or BP_, and the code; the
     // name of a local package has a dollar sign in front
     const oldPrefix = `(\\$?)${options['from-letter']}((?:[A-Z]{2}_)?)${options.from}(?![A-Z0-9])`;
     rules.push({
       pattern: new RegExp(`${nameStart}${oldPrefix}`, 'gi'),
-      replace: (match, dollarSign, type) => keepCase(match, `${dollarSign}${letter}${type}${code}`),
+      replace: (match, dollarSign, type, offset, line) =>
+        fitName(`${dollarSign}${options.prefix}${type}${code}`, match, line.slice(0, offset)),
     });
   }
   return rules;
@@ -102,9 +136,22 @@ function buildRules(options) {
 
 // The patterns for object names in abaplint.jsonc start with the letter, e.g. "^Z(C(L|X)|BP_)" or "^EZ"
 function buildLintRules(options) {
-  const letter = options.letter.toUpperCase();
-  const pattern = new RegExp(`(?<="\\^E?)${options['from-letter'].toUpperCase()}`, 'g');
-  return options.code ? [{ pattern, replace: () => letter }] : [];
+  if (!options.code) {
+    return [];
+  }
+  const { prefix } = options;
+  const pattern = new RegExp(`(?<="\\^)(E?)${options['from-letter'].toUpperCase()}`, 'g');
+  if (!('namespace' in options)) {
+    return [{ pattern, replace: (match, lockObject) => `${lockObject}${prefix}` }];
+  }
+  return [
+    { pattern, replace: (match, lockObject) => `${prefix}${lockObject}` },
+    // "errorNamespace": "^(Z|Y|...)" lists the names that must be known
+    { pattern: /(?<="\^\()(?=Z\|Y\|)/g, replace: () => `${prefix}|` },
+    // "ownTables": "^[yz]" is a pattern for names, all others with [yz] are for files
+    { pattern: /(?<="\^)\[yz\]/g, replace: () => prefix },
+    { pattern: /\[yz\]/g, replace: () => prefix.toLowerCase().replaceAll('/', '#') },
+  ];
 }
 
 function escape(text) {
@@ -186,8 +233,10 @@ function main() {
     // Images and other binary files are no valid UTF-8 and keep their content
     const original = isUtf8(bytes) ? bytes.toString('utf8') : undefined;
     const content = original && renameLines(original, path === lintConfiguration ? lintRules : rules);
+    // abapGit writes the slashes of a namespace as # in file names
     const isAbapGitFile = path.startsWith('src');
-    const target = isAbapGitFile ? join(dirname(source), rename(basename(source), rules)) : source;
+    const fileName = rename(basename(source), rules).replaceAll('/', '#');
+    const target = isAbapGitFile ? join(dirname(source), fileName) : source;
     return { source, target, original, content };
   });
 

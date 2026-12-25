@@ -61,12 +61,18 @@ names are taken in your system, clone the repository and rename it from its root
 ```bash
 node tools/rename.mjs --code XY --dry-run   # preview
 node tools/rename.mjs --code XY             # ZCL_BFW_ → ZCL_XY_, ZBFW_ → ZXY_; --letter Y also changes Z → Y
+node tools/rename.mjs --namespace /ABCD/    # ZCL_BFW_ → /ABCD/CL_BFW_, ZBFW_ → /ABCD/BFW_
 ```
 
 The script renames all abapGit files and their contents, the documentation and the name patterns in `abaplint.jsonc`,
 and checks SAP's name length limits. The IDs of the demo data, such as `BFW-FIXTURE-CUSTOMER-1`, stay.
 `--map renames.json` renames single objects. Then push your copy to your own Git repository and import it from there,
 or zip it (with `.abapgit.xml` and `src/`) and import it as an offline repository.
+
+`--namespace` puts the objects into your own namespace, which must be set up in the SAP system with its license key.
+In Git Bash on Windows, leave out the slashes (`--namespace ABCD`). With the code `BFW`, the namespace may have at
+most four characters between the slashes; for a longer one, add a shorter `--code` or shorten names with `--map`.
+The import of a copy in a namespace was tested on S/4HANA 2025, without the demo package.
 
 ## Facade generator
 

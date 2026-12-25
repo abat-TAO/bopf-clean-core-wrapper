@@ -100,6 +100,12 @@ length limits; see the [README](../README.md#quick-start). It finds a name by it
 the object type if there are any (`CL_`, `BP_`), and the code. New objects of this form need no change in the script.
 Lines that are aligned with text behind a renamed name move with it, so a renamed copy still passes abaplint.
 
+With `--namespace`, the script writes the slashes the way abapGit does: `#abcd#` in file names, `%2F` or `%252f` in
+the links of a behavior definition. Local classes and the local package `$ZBFW` get no namespace.
+
+After `--map`, check the rules in `abaplint.jsonc` that depend on the rest of a name, e.g. the exclusions for
+`…_business_object.clas.abap`.
+
 ## Building a release
 
 ```bash
