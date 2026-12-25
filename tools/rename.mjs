@@ -13,7 +13,8 @@
 // slashes may be left out, because Git Bash on Windows takes /ABCD/ for a file path. A repository in a namespace
 // cannot be renamed again; start from a fresh clone instead.
 // --map renames single objects; the file maps old names to new names, e.g. {"ZCL_BFW_FACTORY": "ZCL_BFW_FACTORIES"}.
-// A CDS name that the sources write in mixed case gets the spelling of the new name in that file.
+// A CDS name that the sources write in mixed case gets the spelling of the new name in that file. All entries apply at
+// once, in any order: two objects can even swap their names.
 //
 // The script rewrites file names and contents in src/ (abapGit files), the documentation and the name patterns in
 // abaplint.jsonc, keeps aligned lines aligned and checks the SAP name length limits. The IDs of demo records, such
@@ -112,11 +113,14 @@ function fitName(newName, oldName, textBefore) {
 function buildRules(options) {
   const rules = [];
   if (options.map) {
-    const renames = JSON.parse(readFileSync(options.map, 'utf8'));
-    for (const [oldName, newName] of Object.entries(renames)) {
+    const renames = Object.entries(JSON.parse(readFileSync(options.map, 'utf8')));
+    const newNames = new Map(renames.map(([oldName, newName]) => [oldName.toUpperCase(), newName]));
+    if (newNames.size > 0) {
+      // One rule for all names, so that a new name that is also the old name of another object is not renamed again
+      const oldNames = [...newNames.keys()].map(escape).join('|');
       rules.push({
-        pattern: new RegExp(`${nameStart}${escape(oldName)}(?!${nameCharacter})`, 'gi'),
-        replace: (match, offset, line) => fitName(newName, match, line.slice(0, offset)),
+        pattern: new RegExp(`${nameStart}(?:${oldNames})(?!${nameCharacter})`, 'gi'),
+        replace: (match, offset, line) => fitName(newNames.get(match.toUpperCase()), match, line.slice(0, offset)),
       });
     }
   }
