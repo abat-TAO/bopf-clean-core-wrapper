@@ -18,8 +18,9 @@
 import { isUtf8 } from 'node:buffer';
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = join(dirname(new URL(import.meta.url).pathname), '..');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceFolders = ['src', 'docs'];
 const lintConfiguration = 'abaplint.jsonc';
 const sourceFiles = ['README.md', lintConfiguration];
