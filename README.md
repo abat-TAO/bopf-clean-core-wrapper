@@ -55,7 +55,7 @@ constants interfaces. Not classified, so level C, are only:
    DATA(items) = sales_orders->read_items( CORRESPONDING #( orders ) ).
    ```
 
-**Other object names.** All objects carry the code `BFW` (`ZCL_BFW_*`, `ZIF_BFW_*`, `ZCX_BFW_*`, `ZBFW_*`). If these
+**Other object names.** All objects are named `ZCL_BFW_*`, `ZIF_BFW_*`, `ZCX_BFW_*`, `ZBP_BFW_*` or `ZBFW*`. If these
 names are taken in your system, clone the repository and rename it from its root before the import:
 
 ```bash
@@ -63,9 +63,10 @@ node tools/rename.mjs --code XY --dry-run   # preview
 node tools/rename.mjs --code XY             # ZCL_BFW_ → ZCL_XY_, ZBFW_ → ZXY_; --letter Y also changes Z → Y
 ```
 
-The script renames the abapGit files and their contents and the documentation, and checks SAP's name length
-limits. `--map renames.json` renames single objects. Then push your copy to your own Git repository and import it
-from there, or zip it (with `.abapgit.xml` and `src/`) and import it as an offline repository.
+The script renames all abapGit files and their contents, the documentation and the name patterns in `abaplint.jsonc`,
+and checks SAP's name length limits. The IDs of the demo data, such as `BFW-FIXTURE-CUSTOMER-1`, stay.
+`--map renames.json` renames single objects. Then push your copy to your own Git repository and import it from there,
+or zip it (with `.abapgit.xml` and `src/`) and import it as an offline repository.
 
 ## Facade generator
 

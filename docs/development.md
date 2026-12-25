@@ -95,8 +95,10 @@ unchanged into `src/demo/`.
 
 ## Renaming
 
-`tools/rename.mjs` renames the project code `BFW` and the namespace letter in `src/`, `docs/` and the README, and
-checks SAP's name length limits; see the [README](../README.md#quick-start).
+`tools/rename.mjs` renames the objects in `src/`, `docs/`, the README and `abaplint.jsonc` and checks SAP's name
+length limits; see the [README](../README.md#quick-start). It finds a name by its form: the letter, two letters for
+the object type if there are any (`CL_`, `BP_`), and the code. New objects of this form need no change in the script.
+Lines that are aligned with text behind a renamed name move with it, so a renamed copy still passes abaplint.
 
 ## Building a release
 
