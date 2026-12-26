@@ -35,7 +35,8 @@ constants interfaces. Not classified, so level C, are only:
 - the artifacts of the business object itself: its node table types (`/SCMTMS/T_TOR_ROOT_K`), which the generated
   facades necessarily build in, and its constants interfaces (`/SCMTMS/IF_TOR_C`), which the wrapper does not need,
   but callers may;
-- in the generator, a development tool: the object directory `TADIR` and `RS_WORKING_OBJECTS_ACTIVATE`.
+- in the generator, a development tool: the object directory `TADIR`, BOPF's model tables (`/BOBF/OBM_NODE`,
+  `/BOBF/OBM_ASSOC`, `/BOBF/OBM_ALTKEY`, `/BOBF/OBM_QUERY`, `/BOBF/ACT_LIST`) and `RS_WORKING_OBJECTS_ACTIVATE`.
 
 ## Quick start
 
@@ -80,9 +81,10 @@ The report `ZBFW_FACADE_GENERATOR` writes the typed facade class for one busines
 business object and the package, and list what the facade offers: the nodes to read and to change, the associations,
 alternative keys, actions and queries, each as `NAME` or `NODE.NAME`, optionally with `= alias` as the method name.
 A pattern such as `*` takes all names of a kind, e.g. every action of the business object; method names that would
-be too long or taken are named automatically and keep their names when you generate the facade again. F4 lists the
-names of the business object. F8 generates and activates the class. To change a facade later, or after an upgrade,
-enter its name: the report loads its selection.
+be too long or taken are named automatically and keep their names when you generate the facade again. A facade in
+your own namespace stays free of customer objects (Y or Z), and a facade that is transported uses nothing from a local
+package. F4 lists the names of the business object. F8 generates and activates the class. To change a facade later, or
+after an upgrade, enter its name: the report loads its selection.
 
 ![Selection screen of ZBFW_FACADE_GENERATOR with the demo facade loaded](docs/images/generator-selection-screen.png)
 

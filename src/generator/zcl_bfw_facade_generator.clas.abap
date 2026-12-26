@@ -1,8 +1,9 @@
 "! Builds the model of a typed facade class for a classic BOPF business object from a selection: one method per
 "! selected node, association, alternative key, action or query, each delegating to ZIF_BFW_BUSINESS_OBJECT.
 "! The selection names entries one by one or by a pattern with * and +, e.g. all actions; exclusions and the
-"! dependent objects narrow the patterns down. ZCL_BFW_FACADE_NAMING names methods whose names would be too long or
-"! taken, and the method names a facade already has stay unchanged when it is generated again.
+"! dependent objects narrow the patterns down. ZCL_BFW_FACADE_GUARD keeps customer objects out of a facade with a
+"! namespace and local objects out of a facade that is transported. ZCL_BFW_FACADE_NAMING names methods whose names
+"! would be too long or taken, and the method names a facade already has stay unchanged when it is generated again.
 "! ZCL_BFW_FACADE_WRITER writes the model; problems in the selection are returned as errors, not raised.
 CLASS zcl_bfw_facade_generator DEFINITION
   PUBLIC
@@ -94,7 +95,7 @@ CLASS zcl_bfw_facade_generator DEFINITION
     TYPES:
       "! What a generation did besides building the methods
       BEGIN OF generation_notes,
-        "! Names that a pattern found but that cannot be built, as kind name: reason
+        "! Names that a pattern found but that cannot be built or must not be used, as kind name: reason
         left_out        TYPE string_table,
         "! Entries the generator named because their method names were too long or taken, as kind name: methods
         automatic_names TYPE string_table,
@@ -107,6 +108,8 @@ CLASS zcl_bfw_facade_generator DEFINITION
     METHODS constructor.
 
     "! @parameter business_object | Name of the classic BOPF business object, e.g. /BOBF/DEMO_SALES_ORDER
+    "! @parameter package         | Package of a new class, an existing class keeps its package; only a facade in a
+    "!                              local package ($...) may use local types
     "! @parameter selection       | One line per entry, see PARSE_SELECTION
     "! @parameter previous        | Selection of the class before: its resolved selection if it has one, otherwise
     "!                              its selection; the method names it gives stay unchanged
@@ -115,6 +118,7 @@ CLASS zcl_bfw_facade_generator DEFINITION
       IMPORTING
         business_object TYPE csequence
         class_name      TYPE csequence
+        package         TYPE csequence OPTIONAL
         selection       TYPE string_table
         previous        TYPE string_table OPTIONAL
       EXPORTING
@@ -219,6 +223,7 @@ CLASS zcl_bfw_facade_generator DEFINITION
 
     DATA metadata TYPE REF TO zcl_bfw_metadata.
     DATA naming TYPE REF TO zcl_bfw_facade_naming.
+    DATA guard TYPE REF TO zcl_bfw_facade_guard.
     DATA business_object_name TYPE string.
     "! Selectable names of the business object per kind, read once per build
     DATA kind_names_cache TYPE kind_name_lists.
@@ -286,28 +291,36 @@ CLASS zcl_bfw_facade_generator DEFINITION
       RETURNING
         VALUE(result) TYPE zcl_bfw_metadata=>selectable_names.
 
-    "! Removes the items that cannot be built: an explicit entry is an error, a name found by a pattern is left out
-    METHODS remove_unbuildable
+    "! Removes the items that cannot be built or that the facade must not use: an explicit entry is an error, a name
+    "! found by a pattern is left out
+    METHODS remove_unusable
       CHANGING
         items    TYPE items
         errors   TYPE string_table
         left_out TYPE string_table.
 
-    "! Keeps a buildable item; otherwise adds its problem to the errors or, if a pattern found it, to LEFT_OUT
+    "! Keeps a usable item; otherwise adds its problem to the errors or, if a pattern found it, to LEFT_OUT
     METHODS sort_out
       IMPORTING
-        item            TYPE item
+        item         TYPE item
       CHANGING
-        buildable_items TYPE items
-        errors          TYPE string_table
-        left_out        TYPE string_table.
+        usable_items TYPE items
+        errors       TYPE string_table
+        left_out     TYPE string_table.
 
-    "! Why an item cannot be built, as kind name: reason; empty if it can
-    METHODS get_build_problem
+    "! Why an item cannot be built or must not be used, as kind name: reason; empty if there is no problem
+    METHODS get_item_problem
       IMPORTING
         item          TYPE item
       RETURNING
         VALUE(result) TYPE string.
+
+    "! Dictionary types in the signatures of methods, i.e. without the types of the engine's interface
+    METHODS get_dictionary_types
+      IMPORTING
+        entry_methods TYPE facade_methods
+      RETURNING
+        VALUE(result) TYPE string_table.
 
     "! Gives every item its subject: the alias, the subject it had before, otherwise one from ZCL_BFW_FACADE_NAMING
     METHODS name_items
@@ -533,6 +546,14 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
     ENDIF.
 
     business_object_name = to_upper( condense( business_object ) ).
+    guard = NEW #( facade_name = upper_class_name
+                   package     = package ).
+    DATA(business_object_problem) = guard->get_problem( VALUE #( name = business_object_name ) ).
+    IF business_object_problem IS NOT INITIAL.
+      INSERT business_object_problem INTO TABLE errors.
+      RETURN.
+    ENDIF.
+
     TRY.
         " The factory refuses business objects that are not classic BOPF
         zcl_bfw_factory=>get_business_object( business_object_name ).
@@ -553,9 +574,9 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
     expand( EXPORTING entries = entries
             IMPORTING items   = DATA(items)
             CHANGING  errors  = errors ).
-    remove_unbuildable( CHANGING items    = items
-                                 errors   = errors
-                                 left_out = notes-left_out ).
+    remove_unusable( CHANGING items    = items
+                              errors   = errors
+                              left_out = notes-left_out ).
     name_items( EXPORTING previous = previous
                 CHANGING  items    = items ).
     LOOP AT items ASSIGNING FIELD-SYMBOL(<item>).
@@ -748,23 +769,23 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD remove_unbuildable.
-    DATA buildable_items TYPE items.
+  METHOD remove_unusable.
+    DATA usable_items TYPE items.
 
     LOOP AT items ASSIGNING FIELD-SYMBOL(<item>).
-      sort_out( EXPORTING item            = <item>
-                CHANGING  buildable_items = buildable_items
-                          errors          = errors
-                          left_out        = left_out ).
+      sort_out( EXPORTING item         = <item>
+                CHANGING  usable_items = usable_items
+                          errors       = errors
+                          left_out     = left_out ).
     ENDLOOP.
-    items = buildable_items.
+    items = usable_items.
   ENDMETHOD.
 
 
   METHOD sort_out.
-    DATA(problem) = get_build_problem( item ).
+    DATA(problem) = get_item_problem( item ).
     IF problem IS INITIAL.
-      INSERT item INTO TABLE buildable_items.
+      INSERT item INTO TABLE usable_items.
     ELSEIF item-from_pattern = abap_true.
       INSERT problem INTO TABLE left_out.
     ELSE.
@@ -773,13 +794,30 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD get_build_problem.
+  METHOD get_item_problem.
+    " BOPF's framework actions are not selectable, so nothing is known about them here
+    DATA(names) = get_kind_names( item-kind ).
+    DATA(selectable_name) = VALUE zcl_bfw_metadata=>selectable_name( names[ name = item-name ] OPTIONAL ).
     TRY.
-        get_entry_methods( VALUE #( kind = item-kind
-                                    name = item-name ) ).
+        DATA(entry_methods) = get_entry_methods( VALUE #( kind = item-kind
+                                                          name = item-name ) ).
+        DATA(problem) = guard->get_problem( VALUE #( name        = item-name
+                                                     origin_keys = selectable_name-origin_keys
+                                                     class_name  = selectable_name-class_name
+                                                     type_names  = get_dictionary_types( entry_methods ) ) ).
       CATCH zcx_bfw_access INTO DATA(error).
-        result = |{ item-kind } { item-name }: { error->get_text( ) }|.
+        problem = error->get_text( ).
     ENDTRY.
+    IF problem IS NOT INITIAL.
+      result = |{ item-kind } { item-name }: { problem }|.
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD get_dictionary_types.
+    result = VALUE #( FOR entry_method IN entry_methods
+                      FOR parameter IN entry_method-parameters WHERE ( type_name NS `=>` )
+                      ( parameter-type_name ) ).
   ENDMETHOD.
 
 

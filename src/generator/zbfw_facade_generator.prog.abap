@@ -2,7 +2,8 @@
 "! alternative key, action or query, each delegating to the BOPF wrapper engine. Enter the name of an existing
 "! facade and press Enter to load its selection, business object and package. F4 on a selection lists the names
 "! of the business object; the chosen ones are added. A pattern such as * selects all names of its kind; the tab
-"! "Exclude Single Values" and the dependent objects narrow the patterns down. Never edit a generated class by hand;
+"! "Exclude Single Values" and the dependent objects narrow the patterns down. The result lists what a pattern found
+"! but had to leave out, such as customer objects for a facade with a namespace. Never edit a generated class by hand;
 "! change the selection here and generate again.
 REPORT zbfw_facade_generator.
 
@@ -169,6 +170,7 @@ CLASS lcl_facade_report IMPLEMENTATION.
     IF errors IS INITIAL.
       NEW zcl_bfw_facade_generator( )->build( EXPORTING business_object = p_bo
                                                         class_name      = p_facade
+                                                        package         = p_devc
                                                         selection       = get_selection( )
                                                         previous        = previous
                                               IMPORTING facade          = facade
@@ -242,7 +244,7 @@ CLASS lcl_facade_report IMPLEMENTATION.
     ENDIF.
     IF notes-left_out IS NOT INITIAL.
       result = VALUE #( BASE result
-                        ( `Left out, as they cannot be built:` )
+                        ( `Left out, with the reason:` )
                         ( LINES OF indent( notes-left_out ) ) ).
     ENDIF.
   ENDMETHOD.

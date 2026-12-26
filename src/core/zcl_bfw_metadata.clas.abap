@@ -21,6 +21,8 @@ CLASS zcl_bfw_metadata DEFINITION
         "! Name of the dependent object the node belongs to, i.e. the name of its root, e.g. ROOT_LONG_TEXT; empty for
         "! the nodes of the business object itself
         dependent_object              TYPE string,
+        "! Key of the root of that dependent object
+        dependent_object_root_key     TYPE /bobf/obm_node_key,
       END OF node_entry.
 
     TYPES:
@@ -75,6 +77,11 @@ CLASS zcl_bfw_metadata DEFINITION
         info             TYPE string,
         "! Dependent object the name belongs to, see NODE_ENTRY; empty for the business object itself
         dependent_object TYPE string,
+        "! Class behind an association, action or query, if it has one
+        class_name       TYPE string,
+        "! Keys that lead to the business object or enhancement that added the entry: its own key and, in a dependent
+        "! object, the key of the object's root and the key that the entry has in the object's own business object
+        origin_keys      TYPE /bobf/t_frw_key,
       END OF selectable_name,
       selectable_names TYPE SORTED TABLE OF selectable_name WITH UNIQUE KEY name.
 
@@ -271,6 +278,17 @@ CLASS zcl_bfw_metadata DEFINITION
       RETURNING
         VALUE(result) TYPE string.
 
+    "! Origin keys of an entry of a node, see SELECTABLE_NAME. A dependent object that belongs to another dependent
+    "! object is not followed further down.
+    "! @parameter content_category | Constant /BOBF/IF_CONF_C=>SC_CONTENT_* for the kind of the entry
+    METHODS get_origin_keys
+      IMPORTING
+        content_category TYPE /bobf/obm_content_cat
+        entry_key        TYPE /bobf/conf_key
+        node_key         TYPE /bobf/obm_node_key
+      RETURNING
+        VALUE(result)    TYPE /bobf/t_frw_key.
+
     "! Business object that defines a dependent object, taken from its root; the table type if it is unknown
     METHODS get_business_object_name
       IMPORTING
@@ -381,7 +399,8 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
                       data_table_type               = node-data_table_type
                       reference_business_object_key = node-ref_bo_key
                       reference_node_key            = node-ref_node_key
-                      field_names                   = node-field_names ).
+                      field_names                   = node-field_names
+                      dependent_object_root_key     = node-delegation_root_node_key ).
   ENDMETHOD.
 
 
@@ -637,7 +656,10 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
       IF get_selectable_node_name( <node>-key ) IS NOT INITIAL.
         INSERT VALUE #( name             = <node>-name
                         info             = <node>-data_table_type
-                        dependent_object = <node>-dependent_object ) INTO TABLE result.
+                        dependent_object = <node>-dependent_object
+                        origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_nod
+                                                            entry_key        = <node>-key
+                                                            node_key         = <node>-key ) ) INTO TABLE result.
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -663,7 +685,12 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
                       info             = get_association_target_name(
                                            target                     = target
                                            association_configurations = association_configurations )
-                      dependent_object = get_dependent_object( <association_configuration>-source_node_key ) )
+                      dependent_object = get_dependent_object( <association_configuration>-source_node_key )
+                      class_name       = <association_configuration>-assoc_class
+                      origin_keys      = get_origin_keys(
+                                           content_category = /bobf/if_conf_c=>sc_content_ass
+                                           entry_key        = <association_configuration>-assoc_key
+                                           node_key         = <association_configuration>-source_node_key ) )
              INTO TABLE result.
     ENDLOOP.
   ENDMETHOD.
@@ -697,7 +724,11 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
       IF node_name IS NOT INITIAL.
         INSERT VALUE #( name             = |{ node_name }.{ <altkey_configuration>-altkey_name }|
                         info             = <altkey_configuration>-data_table_type
-                        dependent_object = get_dependent_object( <altkey_configuration>-node_key ) ) INTO TABLE result.
+                        dependent_object = get_dependent_object( <altkey_configuration>-node_key )
+                        origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_alk
+                                                            entry_key        = <altkey_configuration>-altkey_key
+                                                            node_key         = <altkey_configuration>-node_key ) )
+               INTO TABLE result.
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -724,7 +755,12 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
       ENDIF.
       INSERT VALUE #( name             = |{ node_name }.{ <action_configuration>-act_name }|
                       info             = info
-                      dependent_object = get_dependent_object( <action_configuration>-node_key ) ) INTO TABLE result.
+                      dependent_object = get_dependent_object( <action_configuration>-node_key )
+                      class_name       = <action_configuration>-act_class
+                      origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_act
+                                                          entry_key        = <action_configuration>-act_key
+                                                          node_key         = <action_configuration>-node_key ) )
+             INTO TABLE result.
     ENDLOOP.
   ENDMETHOD.
 
@@ -738,7 +774,12 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
       IF node_name IS NOT INITIAL.
         INSERT VALUE #( name             = |{ node_name }.{ <query_configuration>-query_name }|
                         info             = <query_configuration>-data_type
-                        dependent_object = get_dependent_object( <query_configuration>-node_key ) ) INTO TABLE result.
+                        dependent_object = get_dependent_object( <query_configuration>-node_key )
+                        class_name       = <query_configuration>-query_class
+                        origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_qry
+                                                            entry_key        = <query_configuration>-query_key
+                                                            node_key         = <query_configuration>-node_key ) )
+               INTO TABLE result.
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -750,7 +791,8 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
       IF <node>-name = <node>-dependent_object AND get_selectable_node_name( <node>-key ) IS NOT INITIAL.
         INSERT VALUE #( name             = <node>-name
                         info             = get_business_object_name( <node> )
-                        dependent_object = <node>-dependent_object ) INTO TABLE result.
+                        dependent_object = <node>-dependent_object
+                        origin_keys      = VALUE #( ( key = <node>-key ) ) ) INTO TABLE result.
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -758,6 +800,28 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
 
   METHOD get_dependent_object.
     result = VALUE #( nodes[ KEY by_key key = node_key ]-dependent_object OPTIONAL ).
+  ENDMETHOD.
+
+
+  METHOD get_origin_keys.
+    result = VALUE #( ( key = entry_key ) ).
+    DATA(node) = VALUE node_entry( nodes[ KEY by_key key = node_key ] OPTIONAL ).
+    IF node-dependent_object_root_key IS INITIAL.
+      RETURN.
+    ENDIF.
+
+    INSERT VALUE #( key = node-dependent_object_root_key ) INTO TABLE result.
+    TRY.
+        " What the object's own business object defines has another key there; anything else gives no key
+        DATA(original_key) = configuration->get_content_key_mapping( iv_content_cat      = content_category
+                                                                     iv_host_content_key = entry_key ).
+      CATCH /bobf/cx_frw_contrct_violation INTO DATA(violation).
+        zcx_bfw_access=>raise_bopf_error( business_object = business_object_name
+                                          previous        = violation ).
+    ENDTRY.
+    IF original_key IS NOT INITIAL.
+      INSERT VALUE #( key = original_key ) INTO TABLE result.
+    ENDIF.
   ENDMETHOD.
 
 

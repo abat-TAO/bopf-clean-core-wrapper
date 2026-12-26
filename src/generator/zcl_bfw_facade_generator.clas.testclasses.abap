@@ -824,3 +824,317 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
         exp = abap_false ).
   ENDMETHOD.
 ENDCLASS.
+
+
+
+CLASS ltcl_build_with_guard DEFINITION FINAL FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PRIVATE SECTION.
+    TYPES directory_entries TYPE STANDARD TABLE OF tadir WITH EMPTY KEY.
+
+    CONSTANTS business_object_name TYPE string VALUE `/BOBF/DEMO_SALES_ORDER`.
+    CONSTANTS local_class_problem TYPE string
+      VALUE `/BOBF/CL_DEMO_SAM_SALES_ORDER is in the local package $TMP and would not be transported with ZCL_ORDER_FACADE`.
+
+    CLASS-DATA environment TYPE REF TO if_osql_test_environment.
+    DATA generator TYPE REF TO zcl_bfw_facade_generator.
+
+    CLASS-METHODS class_setup.
+    CLASS-METHODS class_teardown.
+    METHODS setup.
+    METHODS insert_local_action_class.
+
+    METHODS pattern_skips_local_actions FOR TESTING.
+    METHODS explicit_local_action_fails FOR TESTING.
+    METHODS local_facade_keeps_actions FOR TESTING.
+    METHODS local_node_type_is_rejected FOR TESTING.
+    METHODS namespace_allows_demo_entries FOR TESTING.
+    METHODS customer_bo_is_rejected FOR TESTING.
+ENDCLASS.
+
+
+
+CLASS ltcl_build_with_guard IMPLEMENTATION.
+
+  METHOD class_setup.
+    environment = cl_osql_test_environment=>create( i_dependency_list = VALUE #( ( 'TADIR' ) ) ).
+  ENDMETHOD.
+
+
+  METHOD class_teardown.
+    environment->destroy( ).
+  ENDMETHOD.
+
+
+  METHOD setup.
+    environment->clear_doubles( ).
+    generator = NEW #( ).
+  ENDMETHOD.
+
+
+  METHOD insert_local_action_class.
+    environment->insert_test_data( i_data = VALUE directory_entries(
+        ( pgmid    = 'R3TR'
+          object   = 'CLAS'
+          obj_name = '/BOBF/CL_DEMO_SAM_SALES_ORDER'
+          devclass = '$TMP' ) ) ).
+  ENDMETHOD.
+
+
+  METHOD pattern_skips_local_actions.
+    " Given the shared class of ARCHIVE and DELIVER in $TMP
+    insert_local_action_class( ).
+
+    " When a transportable facade selects all root actions by pattern
+    generator->build(
+        EXPORTING business_object = business_object_name
+                  class_name      = `ZCL_ORDER_FACADE`
+                  package         = `ZORDER`
+                  selection       = VALUE #( ( `action ROOT.*` ) )
+        IMPORTING facade          = DATA(facade)
+                  errors          = DATA(errors)
+                  notes           = DATA(notes) ).
+
+    " Then both actions are omitted and each omission is explained in the notes
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_false(
+        act = xsdbool( line_exists( facade-methods[ name = `EXECUTE_ARCHIVE` ] ) )
+        msg = `EXECUTE_ARCHIVE must be omitted` ).
+    cl_abap_unit_assert=>assert_false(
+        act = xsdbool( line_exists( facade-methods[ name = `EXECUTE_DELIVER` ] ) )
+        msg = `EXECUTE_DELIVER must be omitted` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = notes-left_out
+        exp = VALUE string_table( ( |action ROOT.ARCHIVE: { local_class_problem }| )
+                                  ( |action ROOT.DELIVER: { local_class_problem }| ) ) ).
+  ENDMETHOD.
+
+
+  METHOD explicit_local_action_fails.
+    " Given the class behind DELIVER in $TMP
+    insert_local_action_class( ).
+
+    " When a transportable facade selects DELIVER explicitly
+    generator->build(
+        EXPORTING business_object = business_object_name
+                  class_name      = `ZCL_ORDER_FACADE`
+                  package         = `ZORDER`
+                  selection       = VALUE #( ( `action ROOT.DELIVER` ) )
+        IMPORTING errors          = DATA(errors)
+                  notes           = DATA(notes) ).
+
+    " Then the local class causes one error and no omission note
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table( ( |action ROOT.DELIVER: { local_class_problem }| ) ) ).
+    cl_abap_unit_assert=>assert_initial( notes-left_out ).
+  ENDMETHOD.
+
+
+  METHOD local_facade_keeps_actions.
+    " Given the shared class of ARCHIVE and DELIVER in $TMP
+    insert_local_action_class( ).
+
+    " When a local facade selects all root actions by pattern
+    generator->build(
+        EXPORTING business_object = business_object_name
+                  class_name      = `ZCL_ORDER_FACADE`
+                  package         = `$TMP`
+                  selection       = VALUE #( ( `action ROOT.*` ) )
+        IMPORTING facade          = DATA(facade)
+                  errors          = DATA(errors)
+                  notes           = DATA(notes) ).
+
+    " Then both methods are generated and nothing is left out
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_initial( notes-left_out ).
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( facade-methods[ name = `EXECUTE_ARCHIVE` ] ) )
+        msg = `EXECUTE_ARCHIVE must be generated` ).
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( facade-methods[ name = `EXECUTE_DELIVER` ] ) )
+        msg = `EXECUTE_DELIVER must be generated` ).
+  ENDMETHOD.
+
+
+  METHOD local_node_type_is_rejected.
+    " Given the root node's table type in $TMP
+    environment->insert_test_data( i_data = VALUE directory_entries(
+        ( pgmid    = 'R3TR'
+          object   = 'TTYP'
+          obj_name = '/BOBF/T_DEMO_SALES_ORDER_HDR_K'
+          devclass = '$TMP' ) ) ).
+
+    " When a transportable facade selects the root node explicitly
+    generator->build(
+        EXPORTING business_object = business_object_name
+                  class_name      = `ZCL_ORDER_FACADE`
+                  package         = `ZORDER`
+                  selection       = VALUE #( ( `node ROOT` ) )
+        IMPORTING errors          = DATA(errors) ).
+
+    " Then the only error identifies the local type in the method signature
+    cl_abap_unit_assert=>assert_equals(
+        act = lines( errors )
+        exp = 1 ).
+    cl_abap_unit_assert=>assert_char_cp(
+        act = errors[ 1 ]
+        exp = `*/BOBF/T_DEMO_SALES_ORDER_HDR_K*` ).
+  ENDMETHOD.
+
+
+  METHOD namespace_allows_demo_entries.
+    " Given an empty object directory and patterns covering the sales order
+    DATA(selection_lines) = VALUE string_table( ( `node *` )
+                                                ( `association *` )
+                                                ( `alternative_key *` )
+                                                ( `action *` )
+                                                ( `query *` ) ).
+
+    " When building a transportable facade in a namespace
+    generator->build(
+        EXPORTING business_object = business_object_name
+                  class_name      = `/ABCD/CL_ORDER_FACADE`
+                  package         = `/ABCD/ORDER`
+                  selection       = selection_lines
+        IMPORTING errors          = DATA(errors)
+                  notes           = DATA(notes) ).
+
+    " Then no entry is left out because of its namespace or package
+    cl_abap_unit_assert=>assert_initial( errors ).
+    LOOP AT notes-left_out ASSIGNING FIELD-SYMBOL(<reason>).
+      cl_abap_unit_assert=>assert_char_np(
+          act = <reason>
+          exp = `*customer object*` ).
+      cl_abap_unit_assert=>assert_char_np(
+          act = <reason>
+          exp = `*local package*` ).
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD customer_bo_is_rejected.
+    " Given a customer business object that does not exist
+    DATA(selection_lines) = VALUE string_table( ( `node ROOT` ) ).
+
+    " When requesting a facade in a namespace with both names in lower case
+    generator->build(
+        EXPORTING business_object = `zorder`
+                  class_name      = `/abcd/cl_order_facade`
+                  package         = `/ABCD/ORDER`
+                  selection       = selection_lines
+        IMPORTING errors          = DATA(errors) ).
+
+    " Then the customer name is rejected before the configuration lookup
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table(
+            ( `ZORDER is a customer object (Y or Z), which /ABCD/CL_ORDER_FACADE must not use` ) ) ).
+  ENDMETHOD.
+ENDCLASS.
+
+
+
+CLASS ltcl_build_with_enhancement DEFINITION FINAL FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PRIVATE SECTION.
+    CONSTANTS deliver_problem TYPE string
+      VALUE `action ROOT.DELIVER: ZENH_ORDER is a customer object (Y or Z), which /ABCD/CL_ORDER_FACADE must not use`.
+
+    CLASS-DATA environment TYPE REF TO if_osql_test_environment.
+    CLASS-DATA actions TYPE STANDARD TABLE OF /bobf/act_list WITH EMPTY KEY.
+    DATA generator TYPE REF TO zcl_bfw_facade_generator.
+
+    CLASS-METHODS class_setup.
+    CLASS-METHODS class_teardown.
+    METHODS setup.
+
+    METHODS pattern_skips_enhanced_action FOR TESTING.
+    METHODS explicit_enhanced_action_fails FOR TESTING.
+ENDCLASS.
+
+
+
+CLASS ltcl_build_with_enhancement IMPLEMENTATION.
+
+  METHOD class_setup.
+    " BOPF also reads this table, so keep its complete configuration before creating the double
+    SELECT FROM /bobf/act_list
+      FIELDS *
+      ORDER BY PRIMARY KEY
+      INTO TABLE @actions.
+    cl_abap_unit_assert=>assert_subrc( msg = `The BOPF action configuration must be available` ).
+
+    environment = cl_osql_test_environment=>create(
+        i_dependency_list = VALUE #( ( 'TADIR' )
+                                     ( '/BOBF/ACT_LIST' ) ) ).
+    INSERT VALUE #( name     = 'ZENH_ORDER'
+                    act_key  = /bobf/if_demo_sales_order_c=>sc_action-root-deliver
+                    act_name = 'DELIVER' ) INTO TABLE actions.
+  ENDMETHOD.
+
+
+  METHOD class_teardown.
+    environment->destroy( ).
+  ENDMETHOD.
+
+
+  METHOD setup.
+    environment->clear_doubles( ).
+    environment->insert_test_data( i_data = actions ).
+    generator = NEW #( ).
+  ENDMETHOD.
+
+
+  METHOD pattern_skips_enhanced_action.
+    " Given the sales order with DELIVER added by ZENH_ORDER
+    DATA(selection_lines) = VALUE string_table( ( `action ROOT.*` ) ).
+
+    " When a facade in a namespace selects all root actions
+    generator->build(
+        EXPORTING business_object = `/BOBF/DEMO_SALES_ORDER`
+                  class_name      = `/ABCD/CL_ORDER_FACADE`
+                  package         = `/ABCD/ORDER`
+                  selection       = selection_lines
+        IMPORTING facade          = DATA(facade)
+                  errors          = DATA(errors)
+                  notes           = DATA(notes) ).
+
+    " Then ARCHIVE remains available and the only omission names the enhancement behind DELIVER
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( facade-methods[ name = `EXECUTE_ARCHIVE` ] ) )
+        msg = `EXECUTE_ARCHIVE must be generated` ).
+    cl_abap_unit_assert=>assert_false(
+        act = xsdbool( line_exists( facade-methods[ name = `EXECUTE_DELIVER` ] ) )
+        msg = `EXECUTE_DELIVER must be omitted` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = notes-left_out
+        exp = VALUE string_table( ( deliver_problem ) ) ).
+  ENDMETHOD.
+
+
+  METHOD explicit_enhanced_action_fails.
+    " Given the sales order with DELIVER added by ZENH_ORDER
+    DATA(selection_lines) = VALUE string_table( ( `action ROOT.DELIVER` ) ).
+
+    " When a facade in a namespace selects DELIVER explicitly
+    generator->build(
+        EXPORTING business_object = `/BOBF/DEMO_SALES_ORDER`
+                  class_name      = `/ABCD/CL_ORDER_FACADE`
+                  package         = `/ABCD/ORDER`
+                  selection       = selection_lines
+        IMPORTING errors          = DATA(errors)
+                  notes           = DATA(notes) ).
+
+    " Then the enhancement causes the only error and no omission note
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table( ( deliver_problem ) ) ).
+    cl_abap_unit_assert=>assert_initial( notes-left_out ).
+  ENDMETHOD.
+ENDCLASS.

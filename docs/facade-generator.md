@@ -14,6 +14,7 @@ selection and generate the class again.
 - [Before you start](#before-you-start)
 - [The selection screen](#the-selection-screen)
 - [Patterns](#patterns)
+- [Customer and local objects](#customer-and-local-objects)
 - [Entries and the methods they generate](#entries-and-the-methods-they-generate)
 - [Automatic names](#automatic-names)
 - [Generate](#generate)
@@ -97,11 +98,34 @@ Type it like a name.
 - A pattern has no alias. To name one of its methods yourself, add that name as an entry of its own with an alias:
   an entry wins over a pattern. Exclusions and **Dependent objects** do not affect entries.
 - A name that a pattern finds but that cannot be built, e.g. because a data type is missing, is left out and listed
-  in the result. A pattern that matches no name at all is an error.
+  in the result; so are [customer and local objects](#customer-and-local-objects) that the facade must not use. A
+  pattern that matches no name at all is an error.
 
 A pattern often selects names whose methods would be longer than 30 characters; the generator names them, see
 [Automatic names](#automatic-names). A facade generated from patterns lists everything it expanded in its static
 method `GET_RESOLVED_SELECTION`.
+
+## Customer and local objects
+
+A pattern also finds what enhancements in your system added to the business object: nodes and actions of a customer
+project, or something that somebody only tries out in a local package. In a system without them, their methods fail,
+and if one of their data types is missing, the whole facade does not compile. So the generator keeps them out,
+depending on the facade:
+
+| Facade class | Customer objects (Y or Z) | Local objects (package `$...`) |
+| --- | --- | --- |
+| In a namespace, e.g. `/ABCD/CL_TOR_READ` | left out | left out, unless the facade is local itself |
+| `Z...` or `Y...`, e.g. `ZCL_TOR_READ` | allowed | left out, unless the facade is local itself |
+
+- An entry is a **customer object** if an enhancement whose name starts with Y or Z added it to the business object or
+  to one of its dependent objects, or if its class, a type in the signature of its method or a part of its name starts
+  with Y or Z. Names that a business object of SAP or a partner uses itself do not count, e.g. `YARD_TASK` in SAP Yard
+  Logistics.
+- An entry is **local** if its class or a type in the signature of its method is in a local package.
+- What a pattern finds is left out, and the result lists it with the reason. An entry that you enter by its name is an
+  error, and so is a customer business object for a facade in a namespace: nothing is generated.
+- The wrapper's own objects are not checked. For a facade in a namespace, import the wrapper into the namespace too,
+  see "Other object names" in the [README](../README.md#quick-start).
 
 ## Entries and the methods they generate
 
@@ -163,7 +187,7 @@ entries are named. A facade with automatic names or patterns remembers them in i
 Press **F8**. The report checks the selection against the business object, writes the class and activates it. The
 result list shows `ZCL_SO_FACADE was generated and activated with 9 methods` followed by one line per method; if the
 class existed before, only the new methods and the methods that are gone. Then follow the names the generator gave
-and the names a pattern found but could not build, if any.
+and the names a pattern found but left out, with the reason, if any.
 
 If anything is wrong, it shows `ZCL_SO_FACADE: not generated or not activated` and one line per problem; see
 [Error messages](#error-messages). Problems in the selection are found before anything is written.
@@ -296,6 +320,10 @@ Two optional additions in each run:
   account for most of the automatic names.
 - **Associations**, tab "Exclude Single Values": `*.TO_PARENT` and `*.TO_ROOT`, if you navigate only downwards.
 
+The patterns also cover what customer enhancements added to the transportation order in your system. In a namespace,
+e.g. as `/ABCD/CL_TOR_ACTIONS`, the facades leave it out, see
+[Customer and local objects](#customer-and-local-objects).
+
 Calling them:
 
 ```abap
@@ -345,6 +373,8 @@ from the order of the selection.
 | `<entry>: Node ... does not exist in business object ...` | Check the name with F4. Nodes of a dependent object need their delegated node: `TEXTCOLLECTION.TEXT`. |
 | `<entry>: Node name ... is ambiguous in business object ...` | Qualify the node with its delegated node. |
 | `<entry>: Association ... does not exist at node ...` (also alternative key, action, query) | The name does not exist at that node; check it with F4. |
+| `<entry>: ... is a customer object (Y or Z), which ... must not use` (without an entry: the business object) | A facade in a namespace uses no [customer objects](#customer-and-local-objects); the text names the enhancement, class, type or name that starts with Y or Z. Remove the entry, or select it in a facade of its own that starts with Z or Y. |
+| `<entry>: ... is in the local package ... and would not be transported with ...` | Remove the entry, move the object to a transportable package, or generate the facade into a local package. |
 | `Method name ... is longer than 30 characters; shorten its alias` | Choose a shorter alias; without an alias the generator names the entry itself. |
 | `Method name ... is generated twice; change the alias of one of its entries` | An alias gives a name that another entry has; change one of the aliases. |
 | `A package is needed` / `Package ... needs a transport request` | Fill in Package, and for a transportable package a request. |

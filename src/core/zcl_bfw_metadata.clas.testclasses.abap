@@ -3,12 +3,24 @@ CLASS ltcl_metadata DEFINITION FINAL FOR TESTING
   DURATION SHORT.
 
   PRIVATE SECTION.
+    TYPES:
+      BEGIN OF name_list,
+        kind  TYPE string,
+        names TYPE zcl_bfw_metadata=>selectable_names,
+      END OF name_list,
+      name_lists TYPE SORTED TABLE OF name_list WITH UNIQUE KEY kind.
+
     DATA metadata TYPE REF TO zcl_bfw_metadata.
 
     METHODS setup RAISING /bobf/cx_frw /bobf/cx_frw_contrct_violation.
+    METHODS get_all_name_lists
+      RETURNING
+        VALUE(result) TYPE name_lists.
+
     METHODS nodes_include_business_nodes FOR TESTING.
     METHODS nodes_include_dependent_nodes FOR TESTING.
     METHODS nodes_have_table_type_info FOR TESTING.
+    METHODS root_has_no_class FOR TESTING.
     METHODS nodes_exclude_technical_nodes FOR TESTING.
     METHODS associations_are_qualified FOR TESTING.
     METHODS associations_have_node_targets FOR TESTING.
@@ -16,11 +28,25 @@ CLASS ltcl_metadata DEFINITION FINAL FOR TESTING
     METHODS item_assoc_has_no_parameters FOR TESTING.
     METHODS dependent_assocs_are_listed FOR TESTING.
     METHODS cross_bo_targets_name_objects FOR TESTING.
+    METHODS customer_assoc_has_class FOR TESTING.
     METHODS technical_assocs_are_excluded FOR TESTING.
     METHODS alternative_keys_are_qualified FOR TESTING.
     METHODS deliver_has_parameter_info FOR TESTING.
+    METHODS deliver_has_action_class FOR TESTING.
     METHODS archive_has_no_parameter_info FOR TESTING.
     METHODS queries_are_qualified FOR TESTING.
+    METHODS select_all_has_no_class FOR TESTING.
+    METHODS root_keeps_node_key FOR TESTING.
+    METHODS customer_assoc_keeps_own_key FOR TESTING.
+    METHODS order_id_keeps_altkey_key FOR TESTING.
+    METHODS deliver_keeps_action_key FOR TESTING.
+    METHODS select_all_keeps_query_key FOR TESTING.
+    METHODS long_text_uses_root_key FOR TESTING.
+    METHODS text_nodes_keep_original_keys FOR TESTING.
+    METHODS text_assoc_keeps_original_key FOR TESTING.
+    METHODS item_text_uses_own_root FOR TESTING.
+    METHODS dependent_object_has_root_key FOR TESTING.
+    METHODS every_name_has_origin_key FOR TESTING.
     METHODS unknown_kind_has_no_names FOR TESTING.
 ENDCLASS.
 
@@ -33,6 +59,19 @@ CLASS ltcl_metadata IMPLEMENTATION.
     metadata = NEW zcl_bfw_metadata(
         /bobf/cl_frw_factory=>get_configuration(
             /bobf/cl_frw_factory=>query_bo( '/BOBF/DEMO_SALES_ORDER' ) ) ).
+  ENDMETHOD.
+
+
+  METHOD get_all_name_lists.
+    DATA(kinds) = VALUE string_table( ( zcl_bfw_metadata=>selectable_kinds-node )
+                                      ( zcl_bfw_metadata=>selectable_kinds-association )
+                                      ( zcl_bfw_metadata=>selectable_kinds-alternative_key )
+                                      ( zcl_bfw_metadata=>selectable_kinds-action )
+                                      ( zcl_bfw_metadata=>selectable_kinds-query )
+                                      ( zcl_bfw_metadata=>selectable_kinds-dependent_object ) ).
+    result = VALUE #( FOR kind IN kinds
+                      ( kind  = kind
+                        names = metadata->get_selectable_names( kind ) ) ).
   ENDMETHOD.
 
 
@@ -90,6 +129,19 @@ CLASS ltcl_metadata IMPLEMENTATION.
           act = <name>-info
           msg = |Node { <name>-name } must include its table type| ).
     ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD root_has_no_class.
+    " Given the root node of the sales order
+    " When listing selectable nodes
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-node ).
+
+    " Then ROOT has no implementing class
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT` ] ) )
+        msg = `ROOT must be selectable` ).
+    cl_abap_unit_assert=>assert_initial( names[ name = `ROOT` ]-class_name ).
   ENDMETHOD.
 
 
@@ -230,6 +282,21 @@ CLASS ltcl_metadata IMPLEMENTATION.
   ENDMETHOD.
 
 
+  METHOD customer_assoc_has_class.
+    " Given the association from the sales order to its customer
+    " When listing selectable associations
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-association ).
+
+    " Then CUSTOMER_ROOT names its implementing class
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT.CUSTOMER_ROOT` ] ) )
+        msg = `ROOT.CUSTOMER_ROOT must be selectable` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = names[ name = `ROOT.CUSTOMER_ROOT` ]-class_name
+        exp = `/BOBF/CL_C_DEMO_CUSTOMER_XBO` ).
+  ENDMETHOD.
+
+
   METHOD technical_assocs_are_excluded.
     " Given the sales-order configuration with associations originating at technical nodes
     " When listing selectable associations
@@ -278,6 +345,21 @@ CLASS ltcl_metadata IMPLEMENTATION.
   ENDMETHOD.
 
 
+  METHOD deliver_has_action_class.
+    " Given the DELIVER action of the sales order
+    " When listing selectable actions
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-action ).
+
+    " Then DELIVER names its implementing class
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT.DELIVER` ] ) )
+        msg = `ROOT.DELIVER must be selectable` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = names[ name = `ROOT.DELIVER` ]-class_name
+        exp = `/BOBF/CL_DEMO_SAM_SALES_ORDER` ).
+  ENDMETHOD.
+
+
   METHOD archive_has_no_parameter_info.
     " Given the sales-order configuration with the parameterless ARCHIVE action
     " When listing selectable actions
@@ -303,6 +385,223 @@ CLASS ltcl_metadata IMPLEMENTATION.
     cl_abap_unit_assert=>assert_true(
         act = xsdbool( line_exists( names[ name = `ROOT.SELECT_BY_ELEMENTS` ] ) )
         msg = `ROOT.SELECT_BY_ELEMENTS must be selectable` ).
+  ENDMETHOD.
+
+
+  METHOD select_all_has_no_class.
+    " Given the SELECT_ALL query of the sales order
+    " When listing selectable queries
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-query ).
+
+    " Then SELECT_ALL has no implementing class
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT.SELECT_ALL` ] ) )
+        msg = `ROOT.SELECT_ALL must be selectable` ).
+    cl_abap_unit_assert=>assert_initial( names[ name = `ROOT.SELECT_ALL` ]-class_name ).
+  ENDMETHOD.
+
+
+  METHOD root_keeps_node_key.
+    " Given the root node of the sales order
+    " When listing selectable nodes
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-node ).
+
+    " Then the configured root node key is its only origin key
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT` ] ) )
+        msg = `ROOT must be selectable` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = names[ name = `ROOT` ]-origin_keys
+        exp = VALUE /bobf/t_frw_key( ( key = /bobf/if_demo_sales_order_c=>sc_node-root ) ) ).
+  ENDMETHOD.
+
+
+  METHOD customer_assoc_keeps_own_key.
+    " Given the association from the sales order to its customer
+    " When listing selectable associations
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-association ).
+
+    " Then its only origin key is the association key defined on the sales order
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT.CUSTOMER_ROOT` ] ) )
+        msg = `ROOT.CUSTOMER_ROOT must be selectable` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = names[ name = `ROOT.CUSTOMER_ROOT` ]-origin_keys
+        exp = VALUE /bobf/t_frw_key( ( key = /bobf/if_demo_sales_order_c=>sc_association-root-customer_root ) ) ).
+  ENDMETHOD.
+
+
+  METHOD order_id_keeps_altkey_key.
+    " Given the alternative key for the sales order ID
+    " When listing selectable alternative keys
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-alternative_key ).
+
+    " Then its only origin key identifies ORDER_ID in the configuration
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT.ORDER_ID` ] ) )
+        msg = `ROOT.ORDER_ID must be selectable` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = names[ name = `ROOT.ORDER_ID` ]-origin_keys
+        exp = VALUE /bobf/t_frw_key( ( key = /bobf/if_demo_sales_order_c=>sc_alternative_key-root-order_id ) ) ).
+  ENDMETHOD.
+
+
+  METHOD deliver_keeps_action_key.
+    " Given the DELIVER action of the sales order
+    " When listing selectable actions
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-action ).
+
+    " Then the configured action key is its only origin key
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT.DELIVER` ] ) )
+        msg = `ROOT.DELIVER must be selectable` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = names[ name = `ROOT.DELIVER` ]-origin_keys
+        exp = VALUE /bobf/t_frw_key( ( key = /bobf/if_demo_sales_order_c=>sc_action-root-deliver ) ) ).
+  ENDMETHOD.
+
+
+  METHOD select_all_keeps_query_key.
+    " Given the SELECT_ALL query of the sales order
+    " When listing selectable queries
+    DATA(names) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-query ).
+
+    " Then the configured query key is its only origin key
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( names[ name = `ROOT.SELECT_ALL` ] ) )
+        msg = `ROOT.SELECT_ALL must be selectable` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = names[ name = `ROOT.SELECT_ALL` ]-origin_keys
+        exp = VALUE /bobf/t_frw_key( ( key = /bobf/if_demo_sales_order_c=>sc_query-root-select_all ) ) ).
+  ENDMETHOD.
+
+
+  METHOD long_text_uses_root_key.
+    " Given the root long text as a dependent object of the sales order
+    " When listing selectable names of every kind
+    DATA(lists) = get_all_name_lists( ).
+    DATA(nodes) = lists[ kind = zcl_bfw_metadata=>selectable_kinds-node ]-names.
+
+    " Then the dependent object includes both its root and its content node
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( nodes[ name             = `ROOT_LONG_TEXT`
+                                          dependent_object = `ROOT_LONG_TEXT` ] ) )
+        msg = `ROOT_LONG_TEXT must belong to the root long text` ).
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( nodes[ name             = `ROOT_LONG_TEXT.CONTENT`
+                                          dependent_object = `ROOT_LONG_TEXT` ] ) )
+        msg = `ROOT_LONG_TEXT.CONTENT must belong to the root long text` ).
+
+    " Every entry of this dependent object includes the root key from the sales order
+    LOOP AT lists ASSIGNING FIELD-SYMBOL(<list>).
+      LOOP AT <list>-names ASSIGNING FIELD-SYMBOL(<name>) WHERE dependent_object = `ROOT_LONG_TEXT`.
+        cl_abap_unit_assert=>assert_table_contains(
+            line  = VALUE /bobf/s_frw_key( key = /bobf/if_demo_sales_order_c=>sc_node-root_long_text )
+            table = <name>-origin_keys
+            msg   = |{ <list>-kind } { <name>-name } must include the key of ROOT_LONG_TEXT| ).
+      ENDLOOP.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD text_nodes_keep_original_keys.
+    " Given the text collection attached to the sales order root
+    DATA(content) = metadata->get_node( `ROOT_LONG_TEXT.CONTENT` ).
+
+    " When listing its selectable nodes
+    DATA(nodes) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-node ).
+
+    " Then both nodes retain their text collection keys and CONTENT keeps its runtime key
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = /bobf/if_demo_textcollection_c=>sc_node-root )
+        table = nodes[ name = `ROOT_LONG_TEXT` ]-origin_keys
+        msg   = `ROOT_LONG_TEXT must include the root key of the text collection` ).
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = /bobf/if_demo_textcollection_c=>sc_node-content )
+        table = nodes[ name = `ROOT_LONG_TEXT.CONTENT` ]-origin_keys
+        msg   = `ROOT_LONG_TEXT.CONTENT must include the content key of the text collection` ).
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = content-key )
+        table = nodes[ name = `ROOT_LONG_TEXT.CONTENT` ]-origin_keys
+        msg   = `ROOT_LONG_TEXT.CONTENT must include its runtime node key` ).
+  ENDMETHOD.
+
+
+  METHOD text_assoc_keeps_original_key.
+    " Given the association from the root of the text collection to its content
+    DATA(association) = metadata->get_association( node = metadata->get_node( `ROOT_LONG_TEXT` )
+                                                   name = `CONTENT` ).
+
+    " When listing selectable associations
+    DATA(associations) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-association ).
+
+    " Then the association retains its original key alongside its runtime key
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = /bobf/if_demo_textcollection_c=>sc_association-root-content )
+        table = associations[ name = `ROOT_LONG_TEXT.CONTENT` ]-origin_keys
+        msg   = `ROOT_LONG_TEXT.CONTENT must include the association key of the text collection` ).
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = association-key )
+        table = associations[ name = `ROOT_LONG_TEXT.CONTENT` ]-origin_keys
+        msg   = `ROOT_LONG_TEXT.CONTENT must include its runtime association key` ).
+  ENDMETHOD.
+
+
+  METHOD item_text_uses_own_root.
+    " Given the same text collection attached to both the sales order root and its items
+    " When listing the origin keys of the item text content
+    DATA(nodes) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-node ).
+    DATA(origin_keys) = nodes[ name = `ITEM_LONG_TEXT.CONTENT` ]-origin_keys.
+
+    " Then the shared content key belongs with the item text root alone
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = /bobf/if_demo_textcollection_c=>sc_node-content )
+        table = origin_keys ).
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = /bobf/if_demo_sales_order_c=>sc_node-item_long_text )
+        table = origin_keys ).
+    cl_abap_unit_assert=>assert_table_not_contains(
+        line  = VALUE /bobf/s_frw_key( key = /bobf/if_demo_sales_order_c=>sc_node-root_long_text )
+        table = origin_keys ).
+  ENDMETHOD.
+
+
+  METHOD dependent_object_has_root_key.
+    " Given the text collection attached to the sales order root
+    " When listing selectable dependent objects
+    DATA(objects) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-dependent_object ).
+
+    " Then the dependent object itself has only its root key in the sales order
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( objects[ name = `ROOT_LONG_TEXT` ] ) )
+        msg = `ROOT_LONG_TEXT must be a selectable dependent object` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = objects[ name = `ROOT_LONG_TEXT` ]-origin_keys
+        exp = VALUE /bobf/t_frw_key( ( key = /bobf/if_demo_sales_order_c=>sc_node-root_long_text ) ) ).
+  ENDMETHOD.
+
+
+  METHOD every_name_has_origin_key.
+    " Given the sales order and its dependent objects
+    " When listing selectable names of every kind
+    DATA(lists) = get_all_name_lists( ).
+
+    " Then every selectable entry has at least one key and every key is populated
+    LOOP AT lists ASSIGNING FIELD-SYMBOL(<list>).
+      cl_abap_unit_assert=>assert_not_initial(
+          act = <list>-names
+          msg = |The sales order must have selectable entries of kind { <list>-kind }| ).
+      LOOP AT <list>-names ASSIGNING FIELD-SYMBOL(<name>).
+        cl_abap_unit_assert=>assert_not_initial(
+            act = <name>-origin_keys
+            msg = |{ <list>-kind } { <name>-name } must have an origin key| ).
+        LOOP AT <name>-origin_keys ASSIGNING FIELD-SYMBOL(<origin>).
+          cl_abap_unit_assert=>assert_not_initial(
+              act = <origin>-key
+              msg = |{ <list>-kind } { <name>-name } must have no initial origin keys| ).
+        ENDLOOP.
+      ENDLOOP.
+    ENDLOOP.
   ENDMETHOD.
 
 
