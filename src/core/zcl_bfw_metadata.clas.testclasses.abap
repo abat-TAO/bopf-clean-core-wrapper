@@ -48,6 +48,11 @@ CLASS ltcl_metadata DEFINITION FINAL FOR TESTING
     METHODS dependent_object_has_root_key FOR TESTING.
     METHODS every_name_has_origin_key FOR TESTING.
     METHODS unknown_kind_has_no_names FOR TESTING.
+    METHODS only_own_actions_are_listed FOR TESTING.
+    METHODS lock_root_is_resolved_by_name FOR TESTING.
+    METHODS text_collections_are_listed FOR TESTING.
+    METHODS own_nodes_have_no_dependency FOR TESTING.
+    METHODS associations_follow_source FOR TESTING.
 ENDCLASS.
 
 
@@ -612,5 +617,73 @@ CLASS ltcl_metadata IMPLEMENTATION.
 
     " Then no names are returned
     cl_abap_unit_assert=>assert_initial( names ).
+  ENDMETHOD.
+
+
+  METHOD only_own_actions_are_listed.
+    " Given the sales order with business and framework actions
+    " When listing selectable actions across all nodes
+    DATA(actions) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-action ).
+
+    " Then only the two business actions are offered
+    cl_abap_unit_assert=>assert_equals(
+        act = VALUE string_table( FOR action IN actions ( action-name ) )
+        exp = VALUE string_table( ( `ROOT.ARCHIVE` )
+                                  ( `ROOT.DELIVER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD lock_root_is_resolved_by_name.
+    " Given the root node of the sales order
+    DATA(root) = metadata->get_node( `ROOT` ).
+
+    " When requesting its framework lock action explicitly
+    DATA(action) = metadata->get_action( node = root
+                                         name = `LOCK_ROOT` ).
+
+    " Then the configured key is still available
+    cl_abap_unit_assert=>assert_equals(
+        act = action-key
+        exp = /bobf/if_demo_sales_order_c=>sc_action-root-lock_root ).
+  ENDMETHOD.
+
+
+  METHOD text_collections_are_listed.
+    " Given the same text collection attached at the root and at the item
+    " When listing selectable dependent objects
+    DATA(objects) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-dependent_object ).
+
+    " Then both attachments are listed under their own names with the defining business object
+    cl_abap_unit_assert=>assert_equals(
+        act = VALUE zcl_bfw_metadata=>selectable_names( FOR object IN objects
+                                                       ( name = object-name
+                                                         info = object-info ) )
+        exp = VALUE zcl_bfw_metadata=>selectable_names(
+            ( name = `ITEM_LONG_TEXT` info = `/BOBF/DEMO_TEXT_COLLECTION` )
+            ( name = `ROOT_LONG_TEXT` info = `/BOBF/DEMO_TEXT_COLLECTION` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD own_nodes_have_no_dependency.
+    " Given the sales order and its own short-text node
+    " When listing selectable nodes
+    DATA(nodes) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-node ).
+
+    " Then neither node belongs to a dependent object
+    cl_abap_unit_assert=>assert_initial( nodes[ name = `ROOT` ]-dependent_object ).
+    cl_abap_unit_assert=>assert_initial( nodes[ name = `ROOT_TEXT` ]-dependent_object ).
+  ENDMETHOD.
+
+
+  METHOD associations_follow_source.
+    " Given associations starting in the sales order and in its root text collection
+    " When listing selectable associations
+    DATA(associations) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-association ).
+
+    " Then only the association from the text collection names a dependent object
+    cl_abap_unit_assert=>assert_equals(
+        act = associations[ name = `ROOT_LONG_TEXT.CONTENT` ]-dependent_object
+        exp = `ROOT_LONG_TEXT` ).
+    cl_abap_unit_assert=>assert_initial( associations[ name = `ROOT.ITEM` ]-dependent_object ).
   ENDMETHOD.
 ENDCLASS.

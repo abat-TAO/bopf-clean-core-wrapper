@@ -1138,3 +1138,883 @@ CLASS ltcl_build_with_enhancement IMPLEMENTATION.
     cl_abap_unit_assert=>assert_initial( notes-left_out ).
   ENDMETHOD.
 ENDCLASS.
+
+
+
+CLASS ltcl_build_from_patterns DEFINITION FINAL FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PRIVATE SECTION.
+    DATA generator TYPE REF TO zcl_bfw_facade_generator.
+    DATA facade TYPE zcl_bfw_facade_generator=>facade.
+    DATA errors TYPE string_table.
+
+    METHODS setup.
+    METHODS build_facade
+      IMPORTING
+        selection_lines TYPE string_table.
+
+    METHODS assert_method_names
+      IMPORTING
+        VALUE(expected_names) TYPE string_table.
+
+    METHODS assert_nodes_with_root_text.
+    METHODS assert_has_entry
+      IMPORTING
+        description TYPE string.
+
+    METHODS assert_no_entry_matches
+      IMPORTING
+        pattern TYPE string.
+
+    METHODS parse_invalid_line
+      IMPORTING
+        line TYPE string.
+
+    METHODS assert_alias_error
+      IMPORTING
+        line TYPE string.
+
+    METHODS all_nodes_get_readers FOR TESTING.
+    METHODS only_business_actions_match FOR TESTING.
+    METHODS plus_matches_one_character FOR TESTING.
+    METHODS plus_requires_a_character FOR TESTING.
+    METHODS lock_pattern_matches_nothing FOR TESTING.
+    METHODS explicit_lock_is_generated FOR TESTING.
+    METHODS named_action_wins_over_pattern FOR TESTING.
+    METHODS exclusion_removes_delivery FOR TESTING.
+    METHODS exclusion_removes_all_parents FOR TESTING.
+    METHODS node_exclusion_keeps_writes FOR TESTING.
+    METHODS named_action_ignores_exclusion FOR TESTING.
+    METHODS named_node_ignores_object_list FOR TESTING.
+    METHODS all_matches_may_be_excluded FOR TESTING.
+    METHODS object_list_limits_nodes FOR TESTING.
+    METHODS object_exclusion_spans_kinds FOR TESTING.
+    METHODS object_exclusion_wins FOR TESTING.
+    METHODS missing_object_is_reported FOR TESTING.
+    METHODS filters_are_normalized FOR TESTING.
+    METHODS pattern_rejects_alias FOR TESTING.
+    METHODS exclusion_rejects_alias FOR TESTING.
+    METHODS dependent_object_rejects_alias FOR TESTING.
+    METHODS unknown_keyword_is_rejected FOR TESTING.
+    METHODS pattern_selection_round_trips FOR TESTING.
+    METHODS wildcards_identify_patterns FOR TESTING.
+ENDCLASS.
+
+
+
+CLASS ltcl_build_from_patterns IMPLEMENTATION.
+
+  METHOD setup.
+    generator = NEW #( ).
+  ENDMETHOD.
+
+
+  METHOD build_facade.
+    generator->build(
+        EXPORTING business_object = `/BOBF/DEMO_SALES_ORDER`
+                  class_name      = `ZCL_BFW_ORDER_FACADE`
+                  package         = `$TMP`
+                  selection       = selection_lines
+        IMPORTING facade          = facade
+                  errors          = errors ).
+  ENDMETHOD.
+
+
+  METHOD assert_method_names.
+    cl_abap_unit_assert=>assert_initial( errors ).
+    DATA(method_names) = VALUE string_table( FOR method IN facade-methods
+                                             WHERE ( name <> `CONSTRUCTOR`
+                                                 AND name <> `GET_SELECTION`
+                                                 AND name <> `GET_RESOLVED_SELECTION` )
+                                             ( method-name ) ).
+    SORT method_names BY table_line.
+    SORT expected_names BY table_line.
+    cl_abap_unit_assert=>assert_equals(
+        act = method_names
+        exp = expected_names ).
+  ENDMETHOD.
+
+
+  METHOD assert_nodes_with_root_text.
+    assert_method_names( VALUE #( ( `READ_ROOT` )
+                                  ( `READ_ROOT_TEXT` )
+                                  ( `READ_ITEM` )
+                                  ( `READ_ITEM_TEXT` )
+                                  ( `READ_ROOT_LONG_TEXT` )
+                                  ( `READ_ROOT_LONG_TEXT_CONTENT` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD assert_has_entry.
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( facade-methods[ description = description ] ) )
+        msg = |Missing method for { description }| ).
+  ENDMETHOD.
+
+
+  METHOD assert_no_entry_matches.
+    DATA(matches) = VALUE string_table( FOR method IN facade-methods WHERE ( description CP pattern )
+                                       ( method-description ) ).
+    cl_abap_unit_assert=>assert_initial( matches ).
+  ENDMETHOD.
+
+
+  METHOD parse_invalid_line.
+    generator->parse_selection(
+        EXPORTING selection = VALUE #( ( line ) )
+        IMPORTING entries   = DATA(entries)
+                  errors    = errors ).
+    cl_abap_unit_assert=>assert_initial( entries ).
+  ENDMETHOD.
+
+
+  METHOD assert_alias_error.
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table( ( |Line "{ line }": a pattern, an exclusion or a dependent object has no alias| ) ) ).
+  ENDMETHOD.
+
+
+  METHOD all_nodes_get_readers.
+    " Given the sales order with both text collections
+    " When selecting every node for reading
+    build_facade( VALUE #( ( `node *` ) ) ).
+
+    " Then each of the eight nodes has exactly one reader
+    assert_method_names( VALUE #( ( `READ_ROOT` )
+                                  ( `READ_ROOT_TEXT` )
+                                  ( `READ_ITEM` )
+                                  ( `READ_ITEM_TEXT` )
+                                  ( `READ_ROOT_LONG_TEXT` )
+                                  ( `READ_ROOT_LONG_TEXT_CONTENT` )
+                                  ( `READ_ITEM_LONG_TEXT` )
+                                  ( `READ_ITEM_LONG_TEXT_CONTENT` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD only_business_actions_match.
+    " Given business and framework actions on the sales order
+    " When selecting all actions across all nodes
+    build_facade( VALUE #( ( `action *` ) ) ).
+
+    " Then the facade exposes exactly the two business actions
+    assert_method_names( VALUE #( ( `EXECUTE_ARCHIVE` )
+                                  ( `EXECUTE_DELIVER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD plus_matches_one_character.
+    " Given ROOT_TEXT and ROOT_LONG_TEXT
+    " When allowing one character between ROOT and TEXT
+    build_facade( VALUE #( ( `node ROOT+TEXT` ) ) ).
+
+    " Then only the short text matches
+    assert_method_names( VALUE #( ( `READ_ROOT_TEXT` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD plus_requires_a_character.
+    " Given ROOT and its longer node names
+    " When requiring one character after ROOT
+    build_facade( VALUE #( ( `node ROOT+` ) ) ).
+
+    " Then ROOT alone cannot satisfy the pattern
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table( ( `Line "node ROOT+": the pattern matches no name of /BOBF/DEMO_SALES_ORDER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD lock_pattern_matches_nothing.
+    " Given a pattern that would only match a framework action
+    " When expanding it against selectable actions
+    build_facade( VALUE #( ( `action ROOT.LOCK*` ) ) ).
+
+    " Then the generator reports an unmatched pattern
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table(
+            ( `Line "action ROOT.LOCK*": the pattern matches no name of /BOBF/DEMO_SALES_ORDER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD explicit_lock_is_generated.
+    " Given the framework action for locking the root
+    " When selecting it by its full name
+    build_facade( VALUE #( ( `action ROOT.LOCK_ROOT` ) ) ).
+
+    " Then the facade can execute it
+    assert_method_names( VALUE #( ( `EXECUTE_LOCK_ROOT` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD named_action_wins_over_pattern.
+    " Given a pattern followed by an alias for one of its matches
+    DATA(selection_lines) = VALUE string_table( ( `action ROOT.*` )
+                                                ( `action ROOT.DELIVER = ship` ) ).
+
+    " When building both entries together
+    build_facade( selection_lines ).
+
+    " Then DELIVER occurs only once under the chosen name
+    assert_method_names( VALUE #( ( `EXECUTE_ARCHIVE` )
+                                  ( `EXECUTE_SHIP` ) ) ).
+    DATA(delivery_methods) = VALUE string_table( FOR method IN facade-methods
+                                                 WHERE ( description = `Action ROOT.DELIVER` )
+                                                 ( method-name ) ).
+    SORT delivery_methods BY table_line.
+    cl_abap_unit_assert=>assert_equals(
+        act = delivery_methods
+        exp = VALUE string_table( ( `EXECUTE_SHIP` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD exclusion_removes_delivery.
+    " Given a pattern for both root actions
+    " When excluding DELIVER by name
+    build_facade( VALUE #( ( `action ROOT.*` )
+                           ( `exclude action ROOT.DELIVER` ) ) ).
+
+    " Then the other action remains
+    assert_method_names( VALUE #( ( `EXECUTE_ARCHIVE` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD exclusion_removes_all_parents.
+    " Given associations to parents at several nodes
+    " When excluding parent navigation from all associations
+    build_facade( VALUE #( ( `association *` )
+                           ( `exclude association *.TO_PARENT` ) ) ).
+
+    " Then no parent association remains and other navigation still works
+    cl_abap_unit_assert=>assert_initial( errors ).
+    assert_no_entry_matches( `Association *.TO_PARENT` ).
+    assert_has_entry( `Association ROOT.ITEM` ).
+    assert_has_entry( `Association ITEM.TO_ROOT` ).
+  ENDMETHOD.
+
+
+  METHOD node_exclusion_keeps_writes.
+    " Given read and write patterns for the same nodes
+    " When excluding ITEM from the read pattern
+    build_facade( VALUE #( ( `node *` )
+                           ( `writable_node *` )
+                           ( `exclude node ITEM` ) ) ).
+
+    " Then ITEM can still be created but has no reader
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_false( xsdbool( line_exists( facade-methods[ name = `READ_ITEM` ] ) ) ).
+    cl_abap_unit_assert=>assert_true( xsdbool( line_exists( facade-methods[ name = `CREATE_ITEM` ] ) ) ).
+  ENDMETHOD.
+
+
+  METHOD named_action_ignores_exclusion.
+    " Given DELIVER selected by name
+    " When the same name is also excluded from patterns
+    build_facade( VALUE #( ( `action ROOT.DELIVER` )
+                           ( `exclude action ROOT.DELIVER` ) ) ).
+
+    " Then the explicit action remains
+    assert_method_names( VALUE #( ( `EXECUTE_DELIVER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD named_node_ignores_object_list.
+    " Given the item text collection selected by name
+    " When limiting patterns to the root text collection
+    build_facade( VALUE #( ( `node ITEM_LONG_TEXT` )
+                           ( `dependent_object ROOT_LONG_TEXT` ) ) ).
+
+    " Then the explicitly selected node remains
+    assert_method_names( VALUE #( ( `READ_ITEM_LONG_TEXT` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD all_matches_may_be_excluded.
+    " Given a pattern matching both root actions
+    " When excluding every match
+    build_facade( VALUE #( ( `action ROOT.*` )
+                           ( `exclude action ROOT.*` ) ) ).
+
+    " Then the pattern is valid and contributes no methods
+    assert_method_names( VALUE #( ) ).
+  ENDMETHOD.
+
+
+  METHOD object_list_limits_nodes.
+    " Given a pattern covering every node
+    " When including only the root text collection
+    build_facade( VALUE #( ( `node *` )
+                           ( `dependent_object ROOT_LONG_TEXT` ) ) ).
+
+    " Then the four sales-order nodes and both nodes of that collection remain
+    assert_nodes_with_root_text( ).
+  ENDMETHOD.
+
+
+  METHOD object_exclusion_spans_kinds.
+    " Given patterns for all six kinds of entry
+    " When excluding dependent objects whose names start with ITEM
+    build_facade( VALUE #( ( `node *` )
+                           ( `writable_node *` )
+                           ( `association *` )
+                           ( `alternative_key *` )
+                           ( `action *` )
+                           ( `query *` )
+                           ( `exclude dependent_object ITEM*` ) ) ).
+
+    " Then no node or outgoing association of the item text collection remains
+    cl_abap_unit_assert=>assert_initial( errors ).
+    assert_no_entry_matches( `Node ITEM_LONG_TEXT` ).
+    assert_no_entry_matches( `* ITEM_LONG_TEXT.*` ).
+
+    " The item itself and the other text collection are still available
+    cl_abap_unit_assert=>assert_true( xsdbool( line_exists( facade-methods[ name = `READ_ITEM` ] ) ) ).
+    cl_abap_unit_assert=>assert_true( xsdbool( line_exists( facade-methods[ name = `CREATE_ITEM` ] ) ) ).
+    assert_has_entry( `Association ITEM.ITEM_TEXT` ).
+    assert_has_entry( `Node ROOT_LONG_TEXT` ).
+    assert_has_entry( `Node ROOT_LONG_TEXT.CONTENT` ).
+    assert_has_entry( `Association ROOT_LONG_TEXT.CONTENT` ).
+  ENDMETHOD.
+
+
+  METHOD object_exclusion_wins.
+    " Given a pattern including both dependent objects
+    " When also excluding the item text collection
+    build_facade( VALUE #( ( `node *` )
+                           ( `dependent_object *` )
+                           ( `exclude dependent_object ITEM_LONG_TEXT` ) ) ).
+
+    " Then the exclusion takes precedence over the inclusion
+    assert_nodes_with_root_text( ).
+  ENDMETHOD.
+
+
+  METHOD missing_object_is_reported.
+    " Given a dependent object absent from the sales order
+    " When limiting the node pattern to that object
+    build_facade( VALUE #( ( `node *` )
+                           ( `dependent_object MISSING_TEXT` ) ) ).
+
+    " Then the error identifies the unmatched dependent object
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table(
+            ( `Line "dependent_object MISSING_TEXT": matches no dependent object of /BOBF/DEMO_SALES_ORDER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD filters_are_normalized.
+    " Given mixed-case inclusions and exclusions
+    DATA(selection_lines) = VALUE string_table( ( `ExClUdE AsSoCiaTion *.to_Parent` )
+                                                ( `Dependent_Object root_Long_Text` )
+                                                ( `exclude DEPENDENT_OBJECT Item*` ) ).
+
+    " When parsing the filters
+    generator->parse_selection(
+        EXPORTING selection = selection_lines
+        IMPORTING entries   = DATA(entries)
+                  errors    = errors ).
+
+    " Then kinds are lowercase, names uppercase and only the exclusions are marked
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_equals(
+        act = entries
+        exp = VALUE zcl_bfw_facade_generator=>selection_entries(
+            ( kind = `association`      name = `*.TO_PARENT`    exclusion = abap_true )
+            ( kind = `dependent_object` name = `ROOT_LONG_TEXT` )
+            ( kind = `dependent_object` name = `ITEM*`          exclusion = abap_true ) ) ).
+  ENDMETHOD.
+
+
+  METHOD pattern_rejects_alias.
+    " Given an alias on an action pattern
+    DATA(line) = `Action Root.* = ship`.
+
+    " When parsing the line
+    parse_invalid_line( line ).
+
+    " Then the alias error quotes the original pattern
+    assert_alias_error( line ).
+  ENDMETHOD.
+
+
+  METHOD exclusion_rejects_alias.
+    " Given an alias on an exclusion without wildcards
+    DATA(line) = `Exclude action Root.Deliver = ship`.
+
+    " When parsing the line
+    parse_invalid_line( line ).
+
+    " Then the alias error quotes the original exclusion
+    assert_alias_error( line ).
+  ENDMETHOD.
+
+
+  METHOD dependent_object_rejects_alias.
+    " Given an alias on a named dependent object
+    DATA(line) = `Dependent_Object Root_Long_Text = texts`.
+
+    " When parsing the line
+    parse_invalid_line( line ).
+
+    " Then the alias error quotes the original dependent object line
+    assert_alias_error( line ).
+  ENDMETHOD.
+
+
+  METHOD unknown_keyword_is_rejected.
+    " Given an unsupported keyword before a valid node entry
+    " When parsing the line
+    parse_invalid_line( `include node ROOT` ).
+
+    " Then the error identifies the keyword
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table( ( `Line "include node ROOT": unknown keyword include` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD pattern_selection_round_trips.
+    " Given patterns interleaved with exclusions and a dependent object
+    build_facade( VALUE #( ( ` Action root.* ` )
+                           ( `eXclude ACTION root.deliver` )
+                           ( `Dependent_Object root_long_text` )
+                           ( `NODE root+text` )
+                           ( `EXCLUDE dependent_object item*` ) ) ).
+    cl_abap_unit_assert=>assert_initial( errors ).
+
+    " When reading the selection that the facade stores for editing
+    DATA(selection_lines) = generator->get_selection_from_source( facade-methods[ name = `GET_SELECTION` ]-source ).
+
+    " Then the normalized filters and patterns retain their original order
+    cl_abap_unit_assert=>assert_equals(
+        act = selection_lines
+        exp = VALUE string_table( ( `action ROOT.*` )
+                                  ( `exclude action ROOT.DELIVER` )
+                                  ( `dependent_object ROOT_LONG_TEXT` )
+                                  ( `node ROOT+TEXT` )
+                                  ( `exclude dependent_object ITEM*` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD wildcards_identify_patterns.
+    " Given two wildcard names and a plain qualified name
+    " When classifying the names
+    DATA(with_star) = generator->is_pattern( `ROOT.*` ).
+    DATA(with_plus) = generator->is_pattern( `ROOT+TEXT` ).
+    DATA(plain_name) = generator->is_pattern( `ROOT.DELIVER` ).
+
+    " Then either wildcard makes a pattern
+    cl_abap_unit_assert=>assert_true( with_star ).
+    cl_abap_unit_assert=>assert_true( with_plus ).
+    cl_abap_unit_assert=>assert_false( plain_name ).
+  ENDMETHOD.
+ENDCLASS.
+
+
+
+CLASS ltcl_regeneration DEFINITION FINAL FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT.
+
+  PRIVATE SECTION.
+    CONSTANTS business_object_name TYPE string VALUE `/BOBF/DEMO_SALES_ORDER`.
+    CONSTANTS facade_name TYPE string VALUE `ZCL_BFW_ORDER_FACADE`.
+    CONSTANTS package TYPE string VALUE `$TMP`.
+
+    DATA generator TYPE REF TO zcl_bfw_facade_generator.
+    DATA facade TYPE zcl_bfw_facade_generator=>facade.
+    DATA notes TYPE zcl_bfw_facade_generator=>generation_notes.
+
+    METHODS setup.
+    METHODS build_facade
+      IMPORTING
+        selection_lines TYPE string_table.
+
+    METHODS regenerate
+      IMPORTING
+        selection_lines TYPE string_table
+        previous        TYPE string_table.
+
+    METHODS get_previous_selection
+      RETURNING
+        VALUE(result) TYPE string_table.
+
+    METHODS get_resolved_selection
+      RETURNING
+        VALUE(result) TYPE string_table.
+
+    METHODS get_method_names
+      RETURNING
+        VALUE(result) TYPE string_table.
+
+    METHODS get_content_entries
+      RETURNING
+        VALUE(result) TYPE string_table.
+
+    METHODS get_all_patterns
+      RETURNING
+        VALUE(result) TYPE string_table.
+
+    METHODS assert_changes
+      IMPORTING
+        VALUE(new_methods)  TYPE string_table OPTIONAL
+        VALUE(gone_methods) TYPE string_table OPTIONAL.
+
+    METHODS resolved_selection_is_static FOR TESTING.
+    METHODS pattern_lists_resolved_actions FOR TESTING.
+    METHODS resolution_keeps_own_alias FOR TESTING.
+    METHODS plain_facade_omits_resolution FOR TESTING.
+    METHODS content_readers_are_distinct FOR TESTING.
+    METHODS automatic_name_is_recorded FOR TESTING.
+    METHODS association_keeps_its_name FOR TESTING.
+    METHODS auto_name_survives_node_loss FOR TESTING.
+    METHODS alias_replaces_automatic_name FOR TESTING.
+    METHODS removed_alias_is_forgotten FOR TESTING.
+    METHODS changed_actions_are_reported FOR TESTING.
+    METHODS first_build_has_no_changes FOR TESTING.
+    METHODS all_methods_survive_rebuild FOR TESTING.
+    METHODS all_names_are_unique_and_fit FOR TESTING.
+ENDCLASS.
+
+
+
+CLASS ltcl_regeneration IMPLEMENTATION.
+
+  METHOD setup.
+    generator = NEW #( ).
+  ENDMETHOD.
+
+
+  METHOD build_facade.
+    generator->build(
+        EXPORTING business_object = business_object_name
+                  class_name      = facade_name
+                  package         = package
+                  selection       = selection_lines
+        IMPORTING facade          = facade
+                  errors          = DATA(errors)
+                  notes           = notes ).
+    cl_abap_unit_assert=>assert_initial( errors ).
+  ENDMETHOD.
+
+
+  METHOD regenerate.
+    generator->build(
+        EXPORTING business_object = business_object_name
+                  class_name      = facade_name
+                  package         = package
+                  selection       = selection_lines
+                  previous        = previous
+        IMPORTING facade          = facade
+                  errors          = DATA(errors)
+                  notes           = notes ).
+    cl_abap_unit_assert=>assert_initial( errors ).
+  ENDMETHOD.
+
+
+  METHOD get_previous_selection.
+    DATA(method_name) = COND string( WHEN line_exists( facade-methods[ name = `GET_RESOLVED_SELECTION` ] )
+                                     THEN `GET_RESOLVED_SELECTION`
+                                     ELSE `GET_SELECTION` ).
+    result = generator->get_selection_from_source( facade-methods[ name = method_name ]-source ).
+  ENDMETHOD.
+
+
+  METHOD get_resolved_selection.
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( facade-methods[ name = `GET_RESOLVED_SELECTION` ] ) )
+        msg = `The facade must store its resolved selection` ).
+    result = generator->get_selection_from_source( facade-methods[ name = `GET_RESOLVED_SELECTION` ]-source ).
+    SORT result BY table_line.
+  ENDMETHOD.
+
+
+  METHOD get_method_names.
+    result = VALUE #( FOR method IN facade-methods
+                      WHERE ( name <> `CONSTRUCTOR`
+                          AND name <> `GET_SELECTION`
+                          AND name <> `GET_RESOLVED_SELECTION` )
+                      ( method-name ) ).
+    SORT result BY table_line.
+  ENDMETHOD.
+
+
+  METHOD get_content_entries.
+    result = VALUE #( ( `node ROOT_LONG_TEXT.CONTENT` )
+                      ( `association ROOT_LONG_TEXT.CONTENT` ) ).
+  ENDMETHOD.
+
+
+  METHOD get_all_patterns.
+    result = VALUE #( ( `node *` )
+                      ( `writable_node *` )
+                      ( `association *` )
+                      ( `alternative_key *` )
+                      ( `action *` )
+                      ( `query *` ) ).
+  ENDMETHOD.
+
+
+  METHOD assert_changes.
+    SORT notes-new_methods BY table_line.
+    SORT notes-gone_methods BY table_line.
+    SORT new_methods BY table_line.
+    SORT gone_methods BY table_line.
+    cl_abap_unit_assert=>assert_equals(
+        act = notes-new_methods
+        exp = new_methods
+        msg = `New methods` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = notes-gone_methods
+        exp = gone_methods
+        msg = `Gone methods` ).
+  ENDMETHOD.
+
+
+  METHOD resolved_selection_is_static.
+    " Given a pattern for root actions
+    " When generating the facade
+    build_facade( VALUE #( ( `action ROOT.*` ) ) ).
+
+    " Then the resolved selection is available as a static method returning STRING_TABLE
+    DATA(resolution) = facade-methods[ name = `GET_RESOLVED_SELECTION` ].
+    cl_abap_unit_assert=>assert_true( resolution-is_static ).
+    cl_abap_unit_assert=>assert_equals(
+        act = resolution-parameters
+        exp = VALUE zcl_bfw_facade_generator=>method_parameters(
+            ( name      = `RESULT`
+              direction = 'R'
+              type_name = `STRING_TABLE` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD pattern_lists_resolved_actions.
+    " Given a facade built from a root action pattern
+    build_facade( VALUE #( ( `action ROOT.*` ) ) ).
+
+    " When reading its resolved selection
+    DATA(resolved_lines) = get_resolved_selection( ).
+
+    " Then each action has its own concrete line
+    cl_abap_unit_assert=>assert_equals(
+        act = resolved_lines
+        exp = VALUE string_table( ( `action ROOT.ARCHIVE` )
+                                  ( `action ROOT.DELIVER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD resolution_keeps_own_alias.
+    " Given a named action with an alias and a pattern that includes it
+    build_facade( VALUE #( ( `action ROOT.DELIVER = ship` )
+                           ( `action ROOT.*` ) ) ).
+
+    " When reading the resolved selection
+    DATA(resolved_lines) = get_resolved_selection( ).
+
+    " Then the alias stays on its action without an automatic name marker
+    cl_abap_unit_assert=>assert_equals(
+        act = resolved_lines
+        exp = VALUE string_table( ( `action ROOT.ARCHIVE` )
+                                  ( `action ROOT.DELIVER = ship` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD plain_facade_omits_resolution.
+    " Given only explicit names and an alias chosen by the caller
+    " When building the facade without any automatic names
+    build_facade( VALUE #( ( `node ROOT = header` )
+                           ( `action ROOT.DELIVER` ) ) ).
+
+    " Then the original selection is sufficient for regeneration
+    cl_abap_unit_assert=>assert_false( xsdbool( line_exists( facade-methods[ name = `GET_RESOLVED_SELECTION` ] ) ) ).
+  ENDMETHOD.
+
+
+  METHOD content_readers_are_distinct.
+    " Given a node and an association with the same qualified name
+    " When selecting both for the first time
+    build_facade( get_content_entries( ) ).
+
+    " Then the node keeps the plain name and the association gains TO
+    cl_abap_unit_assert=>assert_equals(
+        act = facade-methods[ description = `Node ROOT_LONG_TEXT.CONTENT` ]-name
+        exp = `READ_ROOT_LONG_TEXT_CONTENT` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = facade-methods[ description = `Association ROOT_LONG_TEXT.CONTENT` ]-name
+        exp = `READ_ROOT_LONG_TEXT_TO_CONTENT` ).
+  ENDMETHOD.
+
+
+  METHOD automatic_name_is_recorded.
+    " Given a collision between the content node and its association
+    " When the generator names the association
+    build_facade( get_content_entries( ) ).
+
+    " Then the resolved selection marks the automatic alias and the notes give its method name
+    cl_abap_unit_assert=>assert_equals(
+        act = get_resolved_selection( )
+        exp = VALUE string_table( ( `auto association ROOT_LONG_TEXT.CONTENT = root_long_text_to_content` )
+                                  ( `node ROOT_LONG_TEXT.CONTENT` ) ) ).
+    cl_abap_unit_assert=>assert_equals(
+        act = notes-automatic_names
+        exp = VALUE string_table( ( `association ROOT_LONG_TEXT.CONTENT: READ_ROOT_LONG_TEXT_TO_CONTENT` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD association_keeps_its_name.
+    " Given the association already owns the plain reader name
+    build_facade( VALUE #( ( `association ROOT_LONG_TEXT.CONTENT` ) ) ).
+    DATA(association_name) = facade-methods[ description = `Association ROOT_LONG_TEXT.CONTENT` ]-name.
+    cl_abap_unit_assert=>assert_equals(
+        act = association_name
+        exp = `READ_ROOT_LONG_TEXT_CONTENT` ).
+
+    " When adding the node with the same qualified name
+    regenerate( selection_lines = get_content_entries( )
+                previous        = get_previous_selection( ) ).
+
+    " Then the association keeps its name and only the distinct node reader is new
+    cl_abap_unit_assert=>assert_equals(
+        act = facade-methods[ description = `Association ROOT_LONG_TEXT.CONTENT` ]-name
+        exp = association_name ).
+    DATA(node_name) = facade-methods[ description = `Node ROOT_LONG_TEXT.CONTENT` ]-name.
+    cl_abap_unit_assert=>assert_not_initial( node_name ).
+    cl_abap_unit_assert=>assert_differs(
+        act = node_name
+        exp = association_name ).
+    assert_changes( new_methods = VALUE #( ( node_name ) ) ).
+  ENDMETHOD.
+
+
+  METHOD auto_name_survives_node_loss.
+    " Given the association received an automatic name because of the content node
+    build_facade( get_content_entries( ) ).
+
+    " When keeping only the association
+    regenerate( selection_lines = VALUE #( ( `association ROOT_LONG_TEXT.CONTENT` ) )
+                previous        = get_previous_selection( ) ).
+
+    " Then its automatic name and marker survive and only the node reader is gone
+    cl_abap_unit_assert=>assert_equals(
+        act = get_method_names( )
+        exp = VALUE string_table( ( `READ_ROOT_LONG_TEXT_TO_CONTENT` ) ) ).
+    cl_abap_unit_assert=>assert_equals(
+        act = get_resolved_selection( )
+        exp = VALUE string_table( ( `auto association ROOT_LONG_TEXT.CONTENT = root_long_text_to_content` ) ) ).
+    assert_changes( gone_methods = VALUE #( ( `READ_ROOT_LONG_TEXT_CONTENT` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD alias_replaces_automatic_name.
+    " Given a facade with an automatically named content association
+    build_facade( get_content_entries( ) ).
+
+    " When the caller gives the remaining association an alias
+    regenerate( selection_lines = VALUE #( ( `association ROOT_LONG_TEXT.CONTENT = content` ) )
+                previous        = get_previous_selection( ) ).
+
+    " Then the alias replaces the previous automatic name
+    cl_abap_unit_assert=>assert_equals(
+        act = get_method_names( )
+        exp = VALUE string_table( ( `READ_CONTENT` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD removed_alias_is_forgotten.
+    " Given a root reader with a user alias in GET_SELECTION
+    build_facade( VALUE #( ( `node ROOT = header` ) ) ).
+
+    " When removing the alias
+    regenerate( selection_lines = VALUE #( ( `node ROOT` ) )
+                previous        = get_previous_selection( ) ).
+
+    " Then the plain reader replaces the aliased one in the facade and in the change list
+    cl_abap_unit_assert=>assert_equals(
+        act = get_method_names( )
+        exp = VALUE string_table( ( `READ_ROOT` ) ) ).
+    assert_changes( new_methods  = VALUE #( ( `READ_ROOT` ) )
+                    gone_methods = VALUE #( ( `READ_HEADER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD changed_actions_are_reported.
+    " Given a former resolved selection from before DELIVER replaced CANCEL
+    DATA(previous_lines) = VALUE string_table( ( `action ROOT.ARCHIVE` )
+                                               ( `action ROOT.CANCEL` ) ).
+
+    " When expanding the same pattern against the current sales order
+    regenerate( selection_lines = VALUE #( ( `action ROOT.*` ) )
+                previous        = previous_lines ).
+
+    " Then ARCHIVE stays and the change list reflects both changes without resolving CANCEL again
+    cl_abap_unit_assert=>assert_equals(
+        act = get_method_names( )
+        exp = VALUE string_table( ( `EXECUTE_ARCHIVE` )
+                                  ( `EXECUTE_DELIVER` ) ) ).
+    assert_changes( new_methods  = VALUE #( ( `EXECUTE_DELIVER` ) )
+                    gone_methods = VALUE #( ( `EXECUTE_CANCEL` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD first_build_has_no_changes.
+    " Given a nonempty selection with no previous facade
+    " When generating the action methods for the first time
+    build_facade( VALUE #( ( `action ROOT.*` ) ) ).
+
+    " Then no methods are reported as new or gone
+    assert_changes( ).
+  ENDMETHOD.
+
+
+  METHOD all_methods_survive_rebuild.
+    " Given a facade generated from all six patterns
+    DATA(selection_lines) = get_all_patterns( ).
+    build_facade( selection_lines ).
+    DATA(original_names) = get_method_names( ).
+    DATA(original_methods) = facade-methods.
+    DATA(previous_lines) = get_previous_selection( ).
+    cl_abap_unit_assert=>assert_not_initial( original_names ).
+    cl_abap_unit_assert=>assert_not_initial( previous_lines ).
+
+    " When generating it again with the same selection and its stored names
+    regenerate( selection_lines = selection_lines
+                previous        = previous_lines ).
+
+    " Then every name still refers to the same method and the change list is empty
+    cl_abap_unit_assert=>assert_equals(
+        act = get_method_names( )
+        exp = original_names ).
+    LOOP AT original_names ASSIGNING FIELD-SYMBOL(<name>).
+      cl_abap_unit_assert=>assert_equals(
+          act = facade-methods[ name = <name> ]
+          exp = original_methods[ name = <name> ]
+          msg = |Method { <name> } changed during regeneration| ).
+    ENDLOOP.
+    assert_changes( ).
+  ENDMETHOD.
+
+
+  METHOD all_names_are_unique_and_fit.
+    " Given all six patterns, including entries that compete for the same name
+    " When building the complete facade
+    build_facade( get_all_patterns( ) ).
+    DATA(method_names) = get_method_names( ).
+
+    " Then every generated entry has a distinct method name of at most thirty characters
+    cl_abap_unit_assert=>assert_not_initial( method_names ).
+    DATA(unique_names) = method_names.
+    DELETE ADJACENT DUPLICATES FROM unique_names COMPARING table_line.
+    cl_abap_unit_assert=>assert_equals(
+        act = method_names
+        exp = unique_names ).
+    LOOP AT method_names ASSIGNING FIELD-SYMBOL(<name>).
+      cl_abap_unit_assert=>assert_true(
+          act = xsdbool( strlen( <name> ) <= 30 )
+          msg = |Method name { <name> } exceeds 30 characters| ).
+    ENDLOOP.
+  ENDMETHOD.
+ENDCLASS.
