@@ -19,8 +19,8 @@
     <item>
      <ID>I</ID>
      <KEY>002</KEY>
-     <ENTRY>Selection: NAME or NODE.NAME, optionally = alias</ENTRY>
-     <LENGTH>48</LENGTH>
+     <ENTRY>Entries: NAME or NODE.NAME [= alias], or a pattern such as *</ENTRY>
+     <LENGTH>60</LENGTH>
     </item>
     <item>
      <ID>R</ID>
@@ -68,6 +68,12 @@
      <KEY>S_ASSOCS</KEY>
      <ENTRY>Associations</ENTRY>
      <LENGTH>20</LENGTH>
+    </item>
+    <item>
+     <ID>S</ID>
+     <KEY>S_DEPOBJ</KEY>
+     <ENTRY>Dependent objects</ENTRY>
+     <LENGTH>25</LENGTH>
     </item>
     <item>
      <ID>S</ID>

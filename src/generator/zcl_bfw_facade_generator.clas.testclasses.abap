@@ -31,6 +31,7 @@ CLASS ltcl_facade_generator DEFINITION FINAL FOR TESTING
     METHODS dependent_nodes_are_qualified FOR TESTING.
     METHODS short_text_read_is_typed FOR TESTING.
     METHODS alternative_key_has_values FOR TESTING.
+    METHODS aliases_keep_descriptions FOR TESTING.
     METHODS query_has_optional_filters FOR TESTING.
     METHODS query_forwards_read_options FOR TESTING.
     METHODS deliver_has_parameters FOR TESTING.
@@ -192,8 +193,9 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = facade-methods[ name = `CONSTRUCTOR` ]
         exp = VALUE zcl_bfw_facade_generator=>facade_method(
-            name   = `CONSTRUCTOR`
-            source = VALUE #( ( `    engine = zcl_bfw_factory=>get_business_object( ``/BOBF/DEMO_SALES_ORDER`` ).` ) ) ) ).
+            name        = `CONSTRUCTOR`
+            description = `Business object /BOBF/DEMO_SALES_ORDER`
+            source      = VALUE #( ( `    engine = zcl_bfw_factory=>get_business_object( ``/BOBF/DEMO_SALES_ORDER`` ).` ) ) ) ).
   ENDMETHOD.
 
 
@@ -209,14 +211,15 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = facade-methods[ name = `GET_SELECTION` ]
         exp = VALUE zcl_bfw_facade_generator=>facade_method(
-            name       = `GET_SELECTION`
-            is_static  = abap_true
-            parameters = VALUE #( ( name      = `RESULT`
-                                    direction = 'R'
-                                    type_name = `STRING_TABLE` ) )
-            source     = VALUE #( ( |    { zcl_bfw_facade_generator=>marker }| )
-                                  ( `    result = VALUE #( ( ``node ROOT`` )` )
-                                  ( `                      ( ``node ROOT_TEXT = texts`` ) ).` ) ) ) ).
+            name        = `GET_SELECTION`
+            description = `Selection the class was generated from`
+            is_static   = abap_true
+            parameters  = VALUE #( ( name      = `RESULT`
+                                     direction = 'R'
+                                     type_name = `STRING_TABLE` ) )
+            source      = VALUE #( ( |    { zcl_bfw_facade_generator=>marker }| )
+                                   ( `    result = VALUE #( ( ``node ROOT`` )` )
+                                   ( `                      ( ``node ROOT_TEXT = texts`` ) ).` ) ) ) ).
   ENDMETHOD.
 
 
@@ -231,16 +234,17 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = facade-methods[ name = `READ_ROOT` ]
         exp = VALUE zcl_bfw_facade_generator=>facade_method(
-            name       = `READ_ROOT`
-            parameters = VALUE #( ( name      = `KEYS`
-                                    direction = 'I'
-                                    type_name = `/BOBF/T_FRW_KEY` )
-                                  ( name      = `RESULT`
-                                    direction = 'R'
-                                    type_name = `/BOBF/T_DEMO_SALES_ORDER_HDR_K` ) )
-            source     = VALUE #( ( `    engine->read( EXPORTING node = ``ROOT``` )
-                                  ( `                            keys = CORRESPONDING #( keys )` )
-                                  ( `                  IMPORTING rows = result ).` ) ) ) ).
+            name        = `READ_ROOT`
+            description = `Node ROOT`
+            parameters  = VALUE #( ( name      = `KEYS`
+                                     direction = 'I'
+                                     type_name = `/BOBF/T_FRW_KEY` )
+                                   ( name      = `RESULT`
+                                     direction = 'R'
+                                     type_name = `/BOBF/T_DEMO_SALES_ORDER_HDR_K` ) )
+            source      = VALUE #( ( `    engine->read( EXPORTING node = ``ROOT``` )
+                                   ( `                            keys = CORRESPONDING #( keys )` )
+                                   ( `                  IMPORTING rows = result ).` ) ) ) ).
   ENDMETHOD.
 
 
@@ -255,23 +259,24 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = facade-methods[ name = `CREATE_ITEMS` ]
         exp = VALUE zcl_bfw_facade_generator=>facade_method(
-            name       = `CREATE_ITEMS`
-            parameters = VALUE #( ( name      = `FAILED_KEYS`
-                                    direction = 'E'
-                                    type_name = `/BOBF/T_FRW_KEY` )
-                                  ( name      = `MESSAGES`
-                                    direction = 'E'
-                                    type_name = `ZIF_BFW_BUSINESS_OBJECT=>MESSAGES` )
-                                  ( name      = `ROWS`
-                                    direction = 'C'
-                                    type_name = `/BOBF/T_DEMO_SALES_ORDER_ITM_K` ) )
-            source     = VALUE #( ( `    DATA engine_failed_keys TYPE zif_bfw_business_object=>keys.` )
-                                  ( `` )
-                                  ( `    engine->create( EXPORTING node        = ``ITEM``` )
-                                  ( `                    IMPORTING failed_keys = engine_failed_keys` )
-                                  ( `                              messages    = messages` )
-                                  ( `                    CHANGING  rows        = rows ).` )
-                                  ( `    failed_keys = CORRESPONDING #( engine_failed_keys ).` ) ) ) ).
+            name        = `CREATE_ITEMS`
+            description = `Node ITEM`
+            parameters  = VALUE #( ( name      = `FAILED_KEYS`
+                                     direction = 'E'
+                                     type_name = `/BOBF/T_FRW_KEY` )
+                                   ( name      = `MESSAGES`
+                                     direction = 'E'
+                                     type_name = `ZIF_BFW_BUSINESS_OBJECT=>MESSAGES` )
+                                   ( name      = `ROWS`
+                                     direction = 'C'
+                                     type_name = `/BOBF/T_DEMO_SALES_ORDER_ITM_K` ) )
+            source      = VALUE #( ( `    DATA engine_failed_keys TYPE zif_bfw_business_object=>keys.` )
+                                   ( `` )
+                                   ( `    engine->create( EXPORTING node        = ``ITEM``` )
+                                   ( `                    IMPORTING failed_keys = engine_failed_keys` )
+                                   ( `                              messages    = messages` )
+                                   ( `                    CHANGING  rows        = rows ).` )
+                                   ( `    failed_keys = CORRESPONDING #( engine_failed_keys ).` ) ) ) ).
   ENDMETHOD.
 
 
@@ -367,22 +372,23 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = facade-methods[ name = `READ_ROOT_ROOT_TEXT` ]
         exp = VALUE zcl_bfw_facade_generator=>facade_method(
-            name       = `READ_ROOT_ROOT_TEXT`
-            parameters = VALUE #( ( name      = `KEYS`
-                                    direction = 'I'
-                                    type_name = `/BOBF/T_FRW_KEY` )
-                                  ( name        = `FILTER`
-                                    direction   = 'I'
-                                    type_name   = `/BOBF/S_DEMO_LANGUAGE_CODE`
-                                    is_optional = abap_true )
-                                  ( name      = `RESULT`
-                                    direction = 'R'
-                                    type_name = `/BOBF/T_DEMO_SHORT_TEXT_K` ) )
-            source     = VALUE #( ( `    engine->read_by_association( EXPORTING node        = ``ROOT``` )
-                                  ( `                                           association = ``ROOT_TEXT``` )
-                                  ( `                                           keys        = CORRESPONDING #( keys )` )
-                                  ( `                                           filter      = filter` )
-                                  ( `                                 IMPORTING rows        = result ).` ) ) ) ).
+            name        = `READ_ROOT_ROOT_TEXT`
+            description = `Association ROOT.ROOT_TEXT`
+            parameters  = VALUE #( ( name      = `KEYS`
+                                     direction = 'I'
+                                     type_name = `/BOBF/T_FRW_KEY` )
+                                   ( name        = `FILTER`
+                                     direction   = 'I'
+                                     type_name   = `/BOBF/S_DEMO_LANGUAGE_CODE`
+                                     is_optional = abap_true )
+                                   ( name      = `RESULT`
+                                     direction = 'R'
+                                     type_name = `/BOBF/T_DEMO_SHORT_TEXT_K` ) )
+            source      = VALUE #( ( `    engine->read_by_association( EXPORTING node        = ``ROOT``` )
+                                   ( `                                           association = ``ROOT_TEXT``` )
+                                   ( `                                           keys        = CORRESPONDING #( keys )` )
+                                   ( `                                           filter      = filter` )
+                                   ( `                                 IMPORTING rows        = result ).` ) ) ) ).
   ENDMETHOD.
 
 
@@ -397,17 +403,18 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = facade-methods[ name = `READ_ROOT_ITEM` ]
         exp = VALUE zcl_bfw_facade_generator=>facade_method(
-            name       = `READ_ROOT_ITEM`
-            parameters = VALUE #( ( name      = `KEYS`
-                                    direction = 'I'
-                                    type_name = `/BOBF/T_FRW_KEY` )
-                                  ( name      = `RESULT`
-                                    direction = 'R'
-                                    type_name = `/BOBF/T_DEMO_SALES_ORDER_ITM_K` ) )
-            source     = VALUE #( ( `    engine->read_by_association( EXPORTING node        = ``ROOT``` )
-                                  ( `                                           association = ``ITEM``` )
-                                  ( `                                           keys        = CORRESPONDING #( keys )` )
-                                  ( `                                 IMPORTING rows        = result ).` ) ) ) ).
+            name        = `READ_ROOT_ITEM`
+            description = `Association ROOT.ITEM`
+            parameters  = VALUE #( ( name      = `KEYS`
+                                     direction = 'I'
+                                     type_name = `/BOBF/T_FRW_KEY` )
+                                   ( name      = `RESULT`
+                                     direction = 'R'
+                                     type_name = `/BOBF/T_DEMO_SALES_ORDER_ITM_K` ) )
+            source      = VALUE #( ( `    engine->read_by_association( EXPORTING node        = ``ROOT``` )
+                                   ( `                                           association = ``ITEM``` )
+                                   ( `                                           keys        = CORRESPONDING #( keys )` )
+                                   ( `                                 IMPORTING rows        = result ).` ) ) ) ).
   ENDMETHOD.
 
 
@@ -469,6 +476,41 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
             ( name      = `RESULT`
               direction = 'R'
               type_name = `/BOBF/T_DEMO_SALES_ORDER_HDR_K` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD aliases_keep_descriptions.
+    " Given the same alternative key, action and query with and without aliases
+    DATA(selection_lines) = VALUE string_table( ( `alternative_key ROOT.ORDER_ID` )
+                                                ( `action ROOT.DELIVER` )
+                                                ( `query ROOT.SELECT_ALL` ) ).
+    DATA(aliased_lines) = VALUE string_table( ( `alternative_key ROOT.ORDER_ID = by_id` )
+                                              ( `action ROOT.DELIVER = ship` )
+                                              ( `query ROOT.SELECT_ALL = all_orders` ) ).
+
+    " When building both facades
+    DATA(facade) = build_facade( selection_lines ).
+    DATA(aliased_facade) = build_facade( aliased_lines ).
+
+    " Then each description identifies the original entry under either method name
+    cl_abap_unit_assert=>assert_equals(
+        act = facade-methods[ name = `READ_ROOT_BY_ORDER_ID` ]-description
+        exp = `Alternative key ROOT.ORDER_ID` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = facade-methods[ name = `EXECUTE_DELIVER` ]-description
+        exp = `Action ROOT.DELIVER` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = facade-methods[ name = `QUERY_SELECT_ALL` ]-description
+        exp = `Query ROOT.SELECT_ALL` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = aliased_facade-methods[ name = `READ_BY_ID` ]-description
+        exp = `Alternative key ROOT.ORDER_ID` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = aliased_facade-methods[ name = `EXECUTE_SHIP` ]-description
+        exp = `Action ROOT.DELIVER` ).
+    cl_abap_unit_assert=>assert_equals(
+        act = aliased_facade-methods[ name = `QUERY_ALL_ORDERS` ]-description
+        exp = `Query ROOT.SELECT_ALL` ).
   ENDMETHOD.
 
 
@@ -675,7 +717,7 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = errors
         exp = VALUE string_table(
-            ( `Method name READ_ABCDEFGHIJKLMNOPQRSTUVWXYZ is longer than 30 characters; give its entry an alias` ) ) ).
+            ( `Method name READ_ABCDEFGHIJKLMNOPQRSTUVWXYZ is longer than 30 characters; shorten its alias` ) ) ).
     cl_abap_unit_assert=>assert_equals(
         act = xsdbool( line_exists( facade-methods[ name = `READ_ABCDEFGHIJKLMNOPQRSTUVWXYZ` ] ) )
         exp = abap_true ).
@@ -699,7 +741,7 @@ CLASS ltcl_facade_generator IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = errors
         exp = VALUE string_table(
-            ( `Method name READ_ROWS is generated twice; give one of its entries an alias` ) ) ).
+            ( `Method name READ_ROWS is generated twice; change the alias of one of its entries` ) ) ).
     cl_abap_unit_assert=>assert_equals(
         act = lines( facade-methods )
         exp = 4 ).

@@ -14,8 +14,8 @@ of messages, locks and the transaction. The wrapper hides that behind two parts:
   queries and alternative keys are addressed by name and resolved at runtime from the BOPF configuration, including
   cross-BO associations and the nodes of dependent objects such as text collections.
 - A **generator** that writes a typed facade class per business object for the nodes, associations and actions you
-  select, e.g. `read_root( keys )` returning the node's own table type. The facade holds no logic; after an upgrade
-  you generate it again.
+  select, one by one or all at once with a pattern, e.g. `read_root( keys )` returning the node's own table type.
+  The facade holds no logic; after an upgrade you generate it again.
 
 ![Engine and facade generator: at design time the report generates a typed facade from the BOPF configuration; at runtime your code calls the facade, the facade calls the engine, and the engine calls the BOPF APIs](docs/images/overview.svg)
 
@@ -79,8 +79,10 @@ The import of a copy in a namespace was tested on S/4HANA 2025, without the demo
 The report `ZBFW_FACADE_GENERATOR` writes the typed facade class for one business object. Enter the class, the
 business object and the package, and list what the facade offers: the nodes to read and to change, the associations,
 alternative keys, actions and queries, each as `NAME` or `NODE.NAME`, optionally with `= alias` as the method name.
-F4 lists the names of the business object. F8 generates and activates the class. To change a facade later, or after
-an upgrade, enter its name: the report loads its selection.
+A pattern such as `*` takes all names of a kind, e.g. every action of the business object; method names that would
+be too long or taken are named automatically and keep their names when you generate the facade again. F4 lists the
+names of the business object. F8 generates and activates the class. To change a facade later, or after an upgrade,
+enter its name: the report loads its selection.
 
 ![Selection screen of ZBFW_FACADE_GENERATOR with the demo facade loaded](docs/images/generator-selection-screen.png)
 

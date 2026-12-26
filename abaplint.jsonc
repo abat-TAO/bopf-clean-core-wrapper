@@ -1128,7 +1128,7 @@
       "severity": "Error"
     },
     "remove_descriptions": {
-      "exclude": [],
+      "exclude": ["[yz]cl_[a-z0-9_]+_facade\\.clas\\.xml"],
       "severity": "Error",
       "ignoreExceptions": false,
       "ignoreWorkflow": true

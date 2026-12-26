@@ -275,6 +275,7 @@ CLASS zcl_bfw_facade_writer IMPLEMENTATION.
                       ( clsname    = facade-class_name
                         cmpname    = method-name
                         langu      = sy-langu
+                        descript   = method-description
                         exposure   = class_builder-exposure_public
                         state      = class_builder-state_implemented
                         mtddecltyp = COND #( WHEN method-is_static = abap_true

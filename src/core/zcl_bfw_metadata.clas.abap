@@ -18,6 +18,9 @@ CLASS zcl_bfw_metadata DEFINITION
         reference_node_key            TYPE /bobf/obm_node_key,
         field_names                   TYPE REF TO /bobf/t_frw_name,
         table_type                    TYPE REF TO cl_abap_tabledescr,
+        "! Name of the dependent object the node belongs to, i.e. the name of its root, e.g. ROOT_LONG_TEXT; empty for
+        "! the nodes of the business object itself
+        dependent_object              TYPE string,
       END OF node_entry.
 
     TYPES:
@@ -58,17 +61,20 @@ CLASS zcl_bfw_metadata DEFINITION
     CONSTANTS:
       "! Kinds of names that GET_SELECTABLE_NAMES lists
       BEGIN OF selectable_kinds,
-        node            TYPE string VALUE `node`,
-        association     TYPE string VALUE `association`,
-        alternative_key TYPE string VALUE `alternative_key`,
-        action          TYPE string VALUE `action`,
-        query           TYPE string VALUE `query`,
+        node             TYPE string VALUE `node`,
+        association      TYPE string VALUE `association`,
+        alternative_key  TYPE string VALUE `alternative_key`,
+        action           TYPE string VALUE `action`,
+        query            TYPE string VALUE `query`,
+        dependent_object TYPE string VALUE `dependent_object`,
       END OF selectable_kinds.
 
     TYPES:
       BEGIN OF selectable_name,
-        name TYPE string,
-        info TYPE string,
+        name             TYPE string,
+        info             TYPE string,
+        "! Dependent object the name belongs to, see NODE_ENTRY; empty for the business object itself
+        dependent_object TYPE string,
       END OF selectable_name,
       selectable_names TYPE SORTED TABLE OF selectable_name WITH UNIQUE KEY name.
 
@@ -130,11 +136,13 @@ CLASS zcl_bfw_metadata DEFINITION
         VALUE(result) TYPE action_entry.
 
     "! Names that the other methods of this class resolve, e.g. for a value help: nodes (a dependent object's nodes
-    "! qualified, see the class description) or NODE.NAME for associations, alternative keys, actions and queries.
-    "! Left out: message, property and lock nodes, associations to them, and ambiguous node names.
+    "! qualified, see the class description), NODE.NAME for associations, alternative keys, actions and queries, and
+    "! the dependent objects by the name of their root. Left out: message, property and lock nodes, associations to
+    "! them, ambiguous node names, and BOPF's framework actions (lock, create, save, ...), which the wrapper covers.
     "! @parameter kind   | One of SELECTABLE_KINDS; any other kind gives no names
     "! @parameter result | Names with a short info: table type, association target (cross-BO: business object and
-    "!                     node), action parameter and result type, query parameter type
+    "!                     node), action parameter and result type, query parameter type, the business object of a
+    "!                     dependent object
     METHODS get_selectable_names
       IMPORTING
         kind          TYPE string
@@ -172,6 +180,14 @@ CLASS zcl_bfw_metadata DEFINITION
     METHODS get_qualified_name
       IMPORTING
         node                       TYPE /bobf/s_confro_node
+        association_configurations TYPE /bobf/t_confro_assoc
+      RETURNING
+        VALUE(result)              TYPE string.
+
+    "! Name of the object association to the root of a dependent object; empty if there is none
+    METHODS get_delegated_node_name
+      IMPORTING
+        delegation_root_node_key   TYPE /bobf/obm_node_key
         association_configurations TYPE /bobf/t_confro_assoc
       RETURNING
         VALUE(result)              TYPE string.
@@ -243,6 +259,24 @@ CLASS zcl_bfw_metadata DEFINITION
     METHODS get_selectable_queries
       RETURNING
         VALUE(result) TYPE selectable_names.
+
+    METHODS get_selectable_dependent_objs
+      RETURNING
+        VALUE(result) TYPE selectable_names.
+
+    "! Dependent object of a node, see NODE_ENTRY
+    METHODS get_dependent_object
+      IMPORTING
+        node_key      TYPE /bobf/obm_node_key
+      RETURNING
+        VALUE(result) TYPE string.
+
+    "! Business object that defines a dependent object, taken from its root; the table type if it is unknown
+    METHODS get_business_object_name
+      IMPORTING
+        root          TYPE node_entry
+      RETURNING
+        VALUE(result) TYPE string.
 ENDCLASS.
 
 
@@ -303,6 +337,11 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
       node = to_node_entry( <node_configuration> ).
       node-name = get_qualified_name( node                       = <node_configuration>
                                       association_configurations = association_configurations ).
+      IF <node_configuration>-delegation_root_node_key IS NOT INITIAL.
+        node-dependent_object = get_delegated_node_name(
+                                  delegation_root_node_key   = <node_configuration>-delegation_root_node_key
+                                  association_configurations = association_configurations ).
+      ENDIF.
       INSERT node INTO TABLE nodes.
     ENDLOOP.
   ENDMETHOD.
@@ -316,15 +355,22 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
 
     " The root of a dependent object keeps its own name (ROOT); the name of the delegated node survives only as the
     " object association to that root, and the other nodes of the dependent object are qualified with it
-    DATA(delegated_node_name) = VALUE string(
-      association_configurations[ target_node_key = node-delegation_root_node_key
-                                  assoc_cat       = /bobf/if_conf_c=>sc_assoccat_object ]-assoc_name OPTIONAL ).
+    DATA(delegated_node_name) = get_delegated_node_name(
+                                  delegation_root_node_key   = node-delegation_root_node_key
+                                  association_configurations = association_configurations ).
     IF delegated_node_name IS INITIAL.
       RETURN.
     ENDIF.
     result = COND #( WHEN node-node_key = node-delegation_root_node_key
                      THEN delegated_node_name
                      ELSE |{ delegated_node_name }.{ result }| ).
+  ENDMETHOD.
+
+
+  METHOD get_delegated_node_name.
+    result = VALUE #( association_configurations[ target_node_key = delegation_root_node_key
+                                                  assoc_cat       = /bobf/if_conf_c=>sc_assoccat_object ]-assoc_name
+                      OPTIONAL ).
   ENDMETHOD.
 
 
@@ -568,11 +614,12 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
     ENDIF.
 
     result = SWITCH #( kind
-                       WHEN selectable_kinds-node            THEN get_selectable_nodes( )
-                       WHEN selectable_kinds-association     THEN get_selectable_associations( )
-                       WHEN selectable_kinds-alternative_key THEN get_selectable_altkeys( )
-                       WHEN selectable_kinds-action          THEN get_selectable_actions( )
-                       WHEN selectable_kinds-query           THEN get_selectable_queries( ) ).
+                       WHEN selectable_kinds-node             THEN get_selectable_nodes( )
+                       WHEN selectable_kinds-association      THEN get_selectable_associations( )
+                       WHEN selectable_kinds-alternative_key  THEN get_selectable_altkeys( )
+                       WHEN selectable_kinds-action           THEN get_selectable_actions( )
+                       WHEN selectable_kinds-query            THEN get_selectable_queries( )
+                       WHEN selectable_kinds-dependent_object THEN get_selectable_dependent_objs( ) ).
   ENDMETHOD.
 
 
@@ -588,8 +635,9 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
   METHOD get_selectable_nodes.
     LOOP AT nodes ASSIGNING FIELD-SYMBOL(<node>).
       IF get_selectable_node_name( <node>-key ) IS NOT INITIAL.
-        INSERT VALUE #( name = <node>-name
-                        info = <node>-data_table_type ) INTO TABLE result.
+        INSERT VALUE #( name             = <node>-name
+                        info             = <node>-data_table_type
+                        dependent_object = <node>-dependent_object ) INTO TABLE result.
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -611,10 +659,12 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
                    OR target-node_type = /bobf/if_conf_c=>sc_node_type_bo ).
         CONTINUE.
       ENDIF.
-      INSERT VALUE #( name = |{ source_name }.{ <association_configuration>-assoc_name }|
-                      info = get_association_target_name(
-                               target                     = target
-                               association_configurations = association_configurations ) ) INTO TABLE result.
+      INSERT VALUE #( name             = |{ source_name }.{ <association_configuration>-assoc_name }|
+                      info             = get_association_target_name(
+                                           target                     = target
+                                           association_configurations = association_configurations )
+                      dependent_object = get_dependent_object( <association_configuration>-source_node_key ) )
+             INTO TABLE result.
     ENDLOOP.
   ENDMETHOD.
 
@@ -645,8 +695,9 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
     LOOP AT altkey_configurations ASSIGNING FIELD-SYMBOL(<altkey_configuration>).
       node_name = get_selectable_node_name( <altkey_configuration>-node_key ).
       IF node_name IS NOT INITIAL.
-        INSERT VALUE #( name = |{ node_name }.{ <altkey_configuration>-altkey_name }|
-                        info = <altkey_configuration>-data_table_type ) INTO TABLE result.
+        INSERT VALUE #( name             = |{ node_name }.{ <altkey_configuration>-altkey_name }|
+                        info             = <altkey_configuration>-data_table_type
+                        dependent_object = get_dependent_object( <altkey_configuration>-node_key ) ) INTO TABLE result.
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -657,7 +708,9 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
     DATA info TYPE string.
 
     configuration->get_act_tab( IMPORTING et_action = DATA(action_configurations) ).
-    LOOP AT action_configurations ASSIGNING FIELD-SYMBOL(<action_configuration>).
+    " The other categories are BOPF's framework actions, e.g. LOCK_ROOT or SAVE_ROOT, which the wrapper covers
+    LOOP AT action_configurations ASSIGNING FIELD-SYMBOL(<action_configuration>)
+         WHERE act_cat = /bobf/if_conf_c=>sc_action_standard.
       node_name = get_selectable_node_name( <action_configuration>-node_key ).
       IF node_name IS INITIAL.
         CONTINUE.
@@ -669,8 +722,9 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
       ELSEIF <action_configuration>-export_param_s IS NOT INITIAL.
         info = condense( |{ info } -> { <action_configuration>-export_param_s }| ).
       ENDIF.
-      INSERT VALUE #( name = |{ node_name }.{ <action_configuration>-act_name }|
-                      info = info ) INTO TABLE result.
+      INSERT VALUE #( name             = |{ node_name }.{ <action_configuration>-act_name }|
+                      info             = info
+                      dependent_object = get_dependent_object( <action_configuration>-node_key ) ) INTO TABLE result.
     ENDLOOP.
   ENDMETHOD.
 
@@ -682,9 +736,42 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
     LOOP AT query_configurations ASSIGNING FIELD-SYMBOL(<query_configuration>).
       node_name = get_selectable_node_name( <query_configuration>-node_key ).
       IF node_name IS NOT INITIAL.
-        INSERT VALUE #( name = |{ node_name }.{ <query_configuration>-query_name }|
-                        info = <query_configuration>-data_type ) INTO TABLE result.
+        INSERT VALUE #( name             = |{ node_name }.{ <query_configuration>-query_name }|
+                        info             = <query_configuration>-data_type
+                        dependent_object = get_dependent_object( <query_configuration>-node_key ) ) INTO TABLE result.
       ENDIF.
     ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD get_selectable_dependent_objs.
+    " A dependent object is named after its root
+    LOOP AT nodes ASSIGNING FIELD-SYMBOL(<node>) WHERE dependent_object IS NOT INITIAL.
+      IF <node>-name = <node>-dependent_object AND get_selectable_node_name( <node>-key ) IS NOT INITIAL.
+        INSERT VALUE #( name             = <node>-name
+                        info             = get_business_object_name( <node> )
+                        dependent_object = <node>-dependent_object ) INTO TABLE result.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD get_dependent_object.
+    result = VALUE #( nodes[ KEY by_key key = node_key ]-dependent_object OPTIONAL ).
+  ENDMETHOD.
+
+
+  METHOD get_business_object_name.
+    result = root-data_table_type.
+    " At run time the root of a dependent object refers to the business object that defines it
+    IF root-reference_business_object_key IS INITIAL.
+      RETURN.
+    ENDIF.
+    TRY.
+        DATA(dependent_configuration) = /bobf/cl_frw_factory=>get_configuration( root-reference_business_object_key ).
+        result = dependent_configuration->ms_obj-bo_name.
+      CATCH /bobf/cx_frw /bobf/cx_frw_contrct_violation.
+        result = root-data_table_type.
+    ENDTRY.
   ENDMETHOD.
 ENDCLASS.

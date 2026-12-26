@@ -1,8 +1,9 @@
 "! Generates a typed facade class for a classic BOPF business object: one method per selected node, association,
 "! alternative key, action or query, each delegating to the BOPF wrapper engine. Enter the name of an existing
 "! facade and press Enter to load its selection, business object and package. F4 on a selection lists the names
-"! of the business object; the chosen ones are added. Never edit a generated class by hand; change the selection
-"! here and generate again.
+"! of the business object; the chosen ones are added. A pattern such as * selects all names of its kind; the tab
+"! "Exclude Single Values" and the dependent objects narrow the patterns down. Never edit a generated class by hand;
+"! change the selection here and generate again.
 REPORT zbfw_facade_generator.
 
 DATA selection_name TYPE c LENGTH 70.
@@ -21,6 +22,7 @@ SELECT-OPTIONS s_assocs FOR selection_name NO INTERVALS.
 SELECT-OPTIONS s_altkey FOR selection_name NO INTERVALS.
 SELECT-OPTIONS s_action FOR selection_name NO INTERVALS.
 SELECT-OPTIONS s_query FOR selection_name NO INTERVALS.
+SELECT-OPTIONS s_depobj FOR selection_name NO INTERVALS.
 SELECTION-SCREEN END OF BLOCK entries.
 
 
@@ -47,6 +49,30 @@ CLASS lcl_facade_report DEFINITION FINAL CREATE PUBLIC.
     METHODS read_business_object
       RETURNING
         VALUE(result) TYPE string.
+
+    "! Single values and patterns only: ranges and comparisons of names make no sense
+    METHODS get_option_errors
+      RETURNING
+        VALUE(result) TYPE string_table.
+
+    "! Selection of the facade before: its resolved selection, if it has one, otherwise its selection
+    METHODS get_previous_selection
+      RETURNING
+        VALUE(result) TYPE string_table.
+
+    METHODS get_result_lines
+      IMPORTING
+        facade        TYPE zcl_bfw_facade_generator=>facade
+        notes         TYPE zcl_bfw_facade_generator=>generation_notes
+        previous      TYPE string_table
+      RETURNING
+        VALUE(result) TYPE string_table.
+
+    METHODS indent
+      IMPORTING
+        lines         TYPE string_table
+      RETURNING
+        VALUE(result) TYPE string_table.
 
     METHODS get_selectable_names
       IMPORTING
@@ -109,8 +135,8 @@ CLASS lcl_facade_report IMPLEMENTATION.
     ENDIF.
 
     LOOP AT entries ASSIGNING FIELD-SYMBOL(<entry>).
-      option = VALUE #( sign   = 'I'
-                        option = 'EQ'
+      option = VALUE #( sign   = COND #( WHEN <entry>-exclusion = abap_true THEN 'E' ELSE 'I' )
+                        option = COND #( WHEN generator->is_pattern( <entry>-name ) = abap_true THEN 'CP' ELSE 'EQ' )
                         low    = COND string( WHEN <entry>-alias IS INITIAL
                                               THEN <entry>-name
                                               ELSE |{ <entry>-name } = { <entry>-alias }| ) ).
@@ -127,18 +153,28 @@ CLASS lcl_facade_report IMPLEMENTATION.
           INSERT option INTO TABLE s_action.
         WHEN zcl_bfw_facade_generator=>kinds-query.
           INSERT option INTO TABLE s_query.
+        WHEN zcl_bfw_facade_generator=>kinds-dependent_object.
+          INSERT option INTO TABLE s_depobj.
       ENDCASE.
     ENDLOOP.
   ENDMETHOD.
 
 
   METHOD generate.
-    DATA(generator) = NEW zcl_bfw_facade_generator( ).
-    generator->build( EXPORTING business_object = p_bo
-                                class_name      = p_facade
-                                selection       = get_selection( )
-                      IMPORTING facade          = DATA(facade)
-                                errors          = DATA(errors) ).
+    DATA facade TYPE zcl_bfw_facade_generator=>facade.
+    DATA notes TYPE zcl_bfw_facade_generator=>generation_notes.
+
+    DATA(errors) = get_option_errors( ).
+    DATA(previous) = get_previous_selection( ).
+    IF errors IS INITIAL.
+      NEW zcl_bfw_facade_generator( )->build( EXPORTING business_object = p_bo
+                                                        class_name      = p_facade
+                                                        selection       = get_selection( )
+                                                        previous        = previous
+                                              IMPORTING facade          = facade
+                                                        errors          = errors
+                                                        notes           = notes ).
+    ENDIF.
     IF errors IS INITIAL.
       errors = NEW zcl_bfw_facade_writer( )->write( facade    = facade
                                                     package   = p_devc
@@ -150,8 +186,70 @@ CLASS lcl_facade_report IMPLEMENTATION.
                             ( LINES OF errors ) ) ).
       RETURN.
     ENDIF.
-    write_lines( VALUE #( ( |{ facade-class_name } was generated and activated with these methods:| )
-                          ( LINES OF VALUE string_table( FOR method IN facade-methods ( method-name ) ) ) ) ).
+    write_lines( get_result_lines( facade   = facade
+                                   notes    = notes
+                                   previous = previous ) ).
+  ENDMETHOD.
+
+
+  METHOD get_option_errors.
+    DATA(all_options) = VALUE selection_options( ( LINES OF s_nodes[] )
+                                                 ( LINES OF s_writes[] )
+                                                 ( LINES OF s_assocs[] )
+                                                 ( LINES OF s_altkey[] )
+                                                 ( LINES OF s_action[] )
+                                                 ( LINES OF s_query[] )
+                                                 ( LINES OF s_depobj[] ) ).
+    result = VALUE #( FOR given IN all_options WHERE ( option <> 'EQ' AND option <> 'CP' )
+                      ( |{ given-low }: option { given-option } is not supported; enter single values or patterns| ) ).
+  ENDMETHOD.
+
+
+  METHOD get_previous_selection.
+    DATA(writer) = NEW zcl_bfw_facade_writer( ).
+    DATA(generator) = NEW zcl_bfw_facade_generator( ).
+    DATA(selection_source) = writer->read_method_source( class_name  = p_facade
+                                                         method_name = `GET_SELECTION` ).
+    " Only a facade of this generator has names to keep
+    IF generator->is_generated_source( selection_source ) = abap_false.
+      RETURN.
+    ENDIF.
+    result = generator->get_selection_from_source(
+               writer->read_method_source( class_name  = p_facade
+                                           method_name = zcl_bfw_facade_generator=>resolved_selection_method ) ).
+    IF result IS INITIAL.
+      result = generator->get_selection_from_source( selection_source ).
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD get_result_lines.
+    result = VALUE #( ( |{ facade-class_name } was generated and activated with { lines( facade-methods ) } methods| ) ).
+    IF previous IS INITIAL.
+      result = VALUE #( BASE result
+                        ( LINES OF indent( VALUE #( FOR method IN facade-methods ( method-name ) ) ) ) ).
+    ELSE.
+      result = VALUE #( BASE result
+                        ( |New methods: { lines( notes-new_methods ) }| )
+                        ( LINES OF indent( notes-new_methods ) )
+                        ( |Methods gone: { lines( notes-gone_methods ) }| )
+                        ( LINES OF indent( notes-gone_methods ) ) ).
+    ENDIF.
+    IF notes-automatic_names IS NOT INITIAL.
+      result = VALUE #( BASE result
+                        ( `Named automatically; to choose another name, add NAME = alias to the selection:` )
+                        ( LINES OF indent( notes-automatic_names ) ) ).
+    ENDIF.
+    IF notes-left_out IS NOT INITIAL.
+      result = VALUE #( BASE result
+                        ( `Left out, as they cannot be built:` )
+                        ( LINES OF indent( notes-left_out ) ) ).
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD indent.
+    result = VALUE #( FOR given IN lines ( |  { given }| ) ).
   ENDMETHOD.
 
 
@@ -272,7 +370,8 @@ CLASS lcl_facade_report IMPLEMENTATION.
                   AND s_assocs[] IS INITIAL
                   AND s_altkey[] IS INITIAL
                   AND s_action[] IS INITIAL
-                  AND s_query[] IS INITIAL ).
+                  AND s_query[] IS INITIAL
+                  AND s_depobj[] IS INITIAL ).
   ENDMETHOD.
 
 
@@ -288,13 +387,17 @@ CLASS lcl_facade_report IMPLEMENTATION.
                       ( LINES OF to_selection_lines( kind    = zcl_bfw_facade_generator=>kinds-action
                                                      options = s_action[] ) )
                       ( LINES OF to_selection_lines( kind    = zcl_bfw_facade_generator=>kinds-query
-                                                     options = s_query[] ) ) ).
+                                                     options = s_query[] ) )
+                      ( LINES OF to_selection_lines( kind    = zcl_bfw_facade_generator=>kinds-dependent_object
+                                                     options = s_depobj[] ) ) ).
   ENDMETHOD.
 
 
   METHOD to_selection_lines.
     result = VALUE #( FOR option IN options WHERE ( low IS NOT INITIAL )
-                      ( |{ kind } { condense( option-low ) }| ) ).
+                      ( COND #( WHEN option-sign = 'E'
+                                THEN |exclude { kind } { condense( option-low ) }|
+                                ELSE |{ kind } { condense( option-low ) }| ) ) ).
   ENDMETHOD.
 
 
@@ -316,6 +419,7 @@ AT SELECTION-SCREEN ON p_facade.
   s_altkey = VALUE #( s_altkey[ 1 ] OPTIONAL ).
   s_action = VALUE #( s_action[ 1 ] OPTIONAL ).
   s_query = VALUE #( s_query[ 1 ] OPTIONAL ).
+  s_depobj = VALUE #( s_depobj[ 1 ] OPTIONAL ).
 
 
 AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_nodes-low.
@@ -352,6 +456,12 @@ AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_query-low.
   NEW lcl_facade_report( )->show_value_help( EXPORTING kind    = zcl_bfw_metadata=>selectable_kinds-query
                                              CHANGING  options = s_query[] ).
   s_query = VALUE #( s_query[ 1 ] OPTIONAL ).
+
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_depobj-low.
+  NEW lcl_facade_report( )->show_value_help( EXPORTING kind    = zcl_bfw_metadata=>selectable_kinds-dependent_object
+                                             CHANGING  options = s_depobj[] ).
+  s_depobj = VALUE #( s_depobj[ 1 ] OPTIONAL ).
 
 
 START-OF-SELECTION.
