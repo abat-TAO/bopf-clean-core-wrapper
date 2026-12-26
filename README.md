@@ -19,7 +19,7 @@ of messages, locks and the transaction. The wrapper hides that behind two parts:
 
 ![Engine and facade generator: at design time the report generates a typed facade from the BOPF configuration; at runtime your code calls the facade, the facade calls the engine, and the engine calls the BOPF APIs](docs/images/overview.svg)
 
-> **Status: v1.0.0.** Tested so far on S/4HANA 2025 FPS01 (SAP_BASIS 816) with the TM transportation order
+> **Status: v1.1.0.** Tested so far on S/4HANA 2025 FPS01 (SAP_BASIS 816) with the TM transportation order
 > `/SCMTMS/TOR` and the BOPF demo business object `/BOBF/DEMO_SALES_ORDER`, including the RAP demo, and on S/4HANA
 > 2023 FPS01 (SAP_BASIS 758) with the BOPF demo, also including the RAP demo.
 
@@ -88,9 +88,9 @@ after an upgrade, enter its name: the report loads its selection.
 
 ![Selection screen of ZBFW_FACADE_GENERATOR with the demo facade loaded](docs/images/generator-selection-screen.png)
 
-**[Facade generator tutorial](docs/facade-generator.md):** the selection screen field by field, entries and aliases,
-which method each entry generates, two worked examples (the BOPF demo sales order and the TM transportation order),
-regenerating a facade, and every error message with its fix.
+**[Facade generator tutorial](docs/facade-generator.md):** the selection screen field by field, entries, patterns and
+aliases, which method each entry generates, three worked examples (the BOPF demo sales order, selected entries of the TM
+transportation order, and everything of it), regenerating a facade, and every error message with its fix.
 
 ## Usage
 
