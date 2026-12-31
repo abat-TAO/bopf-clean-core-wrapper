@@ -19,9 +19,10 @@ of messages, locks and the transaction. The wrapper hides that behind two parts:
 
 ![Engine and facade generator: at design time the report generates a typed facade from the BOPF configuration; at runtime your code calls the facade, the facade calls the engine, and the engine calls the BOPF APIs](docs/images/overview.svg)
 
-> **Status: v1.1.0.** Tested so far on S/4HANA 2025 FPS01 (SAP_BASIS 816) with the TM transportation order
+> **Status: v1.2.0.** Tested so far on S/4HANA 2025 FPS01 (SAP_BASIS 816) with the TM transportation order
 > `/SCMTMS/TOR` and the BOPF demo business object `/BOBF/DEMO_SALES_ORDER`, including the RAP demo, and on S/4HANA
-> 2023 FPS01 (SAP_BASIS 758) with the BOPF demo, also including the RAP demo.
+> 2023 FPS01 (SAP_BASIS 758) with the BOPF demo, also including the RAP demo. What v1.2.0 adds, customer enhancements
+> in the generator, was tested on S/4HANA 2023 only.
 
 ## Clean Core level B/C
 
@@ -35,8 +36,9 @@ constants interfaces. Not classified, so level C, are only:
 - the artifacts of the business object itself: its node table types (`/SCMTMS/T_TOR_ROOT_K`), which the generated
   facades necessarily build in, and its constants interfaces (`/SCMTMS/IF_TOR_C`), which the wrapper does not need,
   but callers may;
-- in the generator, a development tool: the object directory `TADIR`, BOPF's model tables (`/BOBF/OBM_NODE`,
-  `/BOBF/OBM_ASSOC`, `/BOBF/OBM_ALTKEY`, `/BOBF/OBM_QUERY`, `/BOBF/ACT_LIST`) and `RS_WORKING_OBJECTS_ACTIVATE`.
+- in the generator, a development tool: the object directory `TADIR`, BOPF's model tables (`/BOBF/OBM_BO`,
+  `/BOBF/OBM_NODE`, `/BOBF/OBM_ASSOC`, `/BOBF/OBM_ALTKEY`, `/BOBF/OBM_QUERY`, `/BOBF/ACT_LIST`) and
+  `RS_WORKING_OBJECTS_ACTIVATE`.
 
 ## Quick start
 

@@ -40,7 +40,8 @@ selection and generate the class again.
 
 The screen above shows the demo facade of [example 1](#example-1-the-bopf-demo-sales-order) after its name was
 entered: the report loaded the business object, the package and the entries; each select-option shows its first
-entry. The first block names the class and where it goes:
+entry. The picture is older than the last two select-options, **Dependent objects** and **Include customer
+enhancements**. The first block names the class and where it goes:
 
 | Field | Meaning |
 | --- | --- |
