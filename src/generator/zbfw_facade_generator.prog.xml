@@ -77,6 +77,12 @@
     </item>
     <item>
      <ID>S</ID>
+     <KEY>S_ENHANC</KEY>
+     <ENTRY>Include customer enhancements</ENTRY>
+     <LENGTH>37</LENGTH>
+    </item>
+    <item>
+     <ID>S</ID>
      <KEY>S_NODES</KEY>
      <ENTRY>Read nodes</ENTRY>
      <LENGTH>18</LENGTH>

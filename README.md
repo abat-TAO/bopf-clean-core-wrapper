@@ -81,10 +81,11 @@ The report `ZBFW_FACADE_GENERATOR` writes the typed facade class for one busines
 business object and the package, and list what the facade offers: the nodes to read and to change, the associations,
 alternative keys, actions and queries, each as `NAME` or `NODE.NAME`, optionally with `= alias` as the method name.
 A pattern such as `*` takes all names of a kind, e.g. every action of the business object; method names that would
-be too long or taken are named automatically and keep their names when you generate the facade again. A facade in
-your own namespace stays free of customer objects (Y or Z), and a facade that is transported uses nothing from a local
-package. F4 lists the names of the business object. F8 generates and activates the class. To change a facade later, or
-after an upgrade, enter its name: the report loads its selection.
+be too long or taken are named automatically and keep their names when you generate the facade again. What customer
+enhancements added to the business object only gets into the facade if you include them by name. A facade in your own
+namespace also stays free of other customer objects (Y or Z), and a facade that is transported uses nothing from a
+local package. F4 lists the names of the business object. F8 generates and activates the class. To change a facade
+later, or after an upgrade, enter its name: the report loads its selection.
 
 ![Selection screen of ZBFW_FACADE_GENERATOR with the demo facade loaded](docs/images/generator-selection-screen.png)
 

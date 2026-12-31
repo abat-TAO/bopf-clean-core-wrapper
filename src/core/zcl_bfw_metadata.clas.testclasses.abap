@@ -10,9 +10,15 @@ CLASS ltcl_metadata DEFINITION FINAL FOR TESTING
       END OF name_list,
       name_lists TYPE SORTED TABLE OF name_list WITH UNIQUE KEY kind.
 
+    CONSTANTS second_deliver_key TYPE /bobf/act_key VALUE '00000000000000000000000000000002'.
+
+    DATA configuration TYPE REF TO /bobf/if_frw_configuration.
     DATA metadata TYPE REF TO zcl_bfw_metadata.
 
     METHODS setup RAISING /bobf/cx_frw /bobf/cx_frw_contrct_violation.
+    METHODS get_config_with_extra_deliver
+      RETURNING
+        VALUE(result) TYPE REF TO /bobf/if_frw_configuration.
     METHODS get_all_name_lists
       RETURNING
         VALUE(result) TYPE name_lists.
@@ -40,6 +46,7 @@ CLASS ltcl_metadata DEFINITION FINAL FOR TESTING
     METHODS customer_assoc_keeps_own_key FOR TESTING.
     METHODS order_id_keeps_altkey_key FOR TESTING.
     METHODS deliver_keeps_action_key FOR TESTING.
+    METHODS duplicate_action_keeps_keys FOR TESTING.
     METHODS select_all_keeps_query_key FOR TESTING.
     METHODS long_text_uses_root_key FOR TESTING.
     METHODS text_nodes_keep_original_keys FOR TESTING.
@@ -61,9 +68,32 @@ CLASS ltcl_metadata IMPLEMENTATION.
 
   METHOD setup.
     " Given fresh metadata from the real sales-order configuration without instance data
-    metadata = NEW zcl_bfw_metadata(
-        /bobf/cl_frw_factory=>get_configuration(
-            /bobf/cl_frw_factory=>query_bo( '/BOBF/DEMO_SALES_ORDER' ) ) ).
+    configuration = /bobf/cl_frw_factory=>get_configuration(
+        /bobf/cl_frw_factory=>query_bo( '/BOBF/DEMO_SALES_ORDER' ) ).
+    metadata = NEW #( configuration ).
+  ENDMETHOD.
+
+
+  METHOD get_config_with_extra_deliver.
+    configuration->get_node_tab( IMPORTING et_node = DATA(nodes) ).
+    configuration->get_assoc_tab( IMPORTING et_assoc = DATA(associations) ).
+    configuration->get_act_tab( IMPORTING et_action = DATA(actions) ).
+
+    DATA(deliver) = actions[ act_key = /bobf/if_demo_sales_order_c=>sc_action-root-deliver ].
+    deliver-act_key = second_deliver_key.
+    INSERT deliver INTO TABLE actions.
+    cl_abap_unit_assert=>assert_subrc( msg = `The configuration must contain both DELIVER actions` ).
+
+    result = CAST /bobf/if_frw_configuration( cl_abap_testdouble=>create( '/BOBF/IF_FRW_CONFIGURATION' ) ).
+    cl_abap_testdouble=>configure_call( result )->set_parameter( name  = 'ET_NODE'
+                                                                 value = nodes ).
+    result->get_node_tab( ).
+    cl_abap_testdouble=>configure_call( result )->set_parameter( name  = 'ET_ASSOC'
+                                                                 value = associations ).
+    result->get_assoc_tab( ).
+    cl_abap_testdouble=>configure_call( result )->set_parameter( name  = 'ET_ACTION'
+                                                                 value = actions ).
+    result->get_act_tab( ).
   ENDMETHOD.
 
 
@@ -463,6 +493,31 @@ CLASS ltcl_metadata IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = names[ name = `ROOT.DELIVER` ]-origin_keys
         exp = VALUE /bobf/t_frw_key( ( key = /bobf/if_demo_sales_order_c=>sc_action-root-deliver ) ) ).
+  ENDMETHOD.
+
+
+  METHOD duplicate_action_keeps_keys.
+    " Given a second DELIVER on the same node with a different action key
+    DATA(originals) = metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-action ).
+    DATA(enhanced_metadata) = NEW zcl_bfw_metadata( get_config_with_extra_deliver( ) ).
+
+    " When listing the enhanced sales order's actions
+    DATA(actions) = enhanced_metadata->get_selectable_names( zcl_bfw_metadata=>selectable_kinds-action ).
+
+    " Then every name still occurs once and DELIVER carries both keys in either order
+    cl_abap_unit_assert=>assert_equals(
+        act = VALUE string_table( FOR action IN actions ( action-name ) )
+        exp = VALUE string_table( FOR original IN originals ( original-name ) ) ).
+    DATA(keys) = actions[ name = `ROOT.DELIVER` ]-origin_keys.
+    cl_abap_unit_assert=>assert_equals(
+        act = lines( keys )
+        exp = 2 ).
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = /bobf/if_demo_sales_order_c=>sc_action-root-deliver )
+        table = keys ).
+    cl_abap_unit_assert=>assert_table_contains(
+        line  = VALUE /bobf/s_frw_key( key = second_deliver_key )
+        table = keys ).
   ENDMETHOD.
 
 

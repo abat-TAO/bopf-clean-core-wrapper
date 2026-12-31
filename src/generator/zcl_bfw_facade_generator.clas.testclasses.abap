@@ -1042,19 +1042,65 @@ CLASS ltcl_build_with_enhancement DEFINITION FINAL FOR TESTING
   DURATION SHORT.
 
   PRIVATE SECTION.
+    TYPES directory_entries TYPE STANDARD TABLE OF tadir WITH EMPTY KEY.
+
+    CONSTANTS business_object_name TYPE string VALUE `/BOBF/DEMO_SALES_ORDER`.
     CONSTANTS deliver_problem TYPE string
-      VALUE `action ROOT.DELIVER: ZENH_ORDER is a customer object (Y or Z), which /ABCD/CL_ORDER_FACADE must not use`.
+      VALUE `action ROOT.DELIVER: added by the customer enhancement ZENH_ORDER, which is not included`.
 
     CLASS-DATA environment TYPE REF TO if_osql_test_environment.
-    CLASS-DATA actions TYPE STANDARD TABLE OF /bobf/act_list WITH EMPTY KEY.
     DATA generator TYPE REF TO zcl_bfw_facade_generator.
+    DATA facade TYPE zcl_bfw_facade_generator=>facade.
+    DATA errors TYPE string_table.
+    DATA notes TYPE zcl_bfw_facade_generator=>generation_notes.
 
     CLASS-METHODS class_setup.
     CLASS-METHODS class_teardown.
     METHODS setup.
+    METHODS build_facade
+      IMPORTING
+        selection_lines TYPE string_table
+        class_name      TYPE string DEFAULT `/ABCD/CL_ORDER_FACADE`
+        package         TYPE string DEFAULT `/ABCD/ORDER`.
+    METHODS assert_delivery_left_out.
+    METHODS assert_delivery_generated.
+    METHODS assert_order_enhancement
+      IMPORTING
+        enhancements TYPE zcl_bfw_enhancements=>enhancements.
+    METHODS get_used_enhancements
+      IMPORTING
+        selection     TYPE string_table
+      RETURNING
+        VALUE(result) TYPE zcl_bfw_enhancements=>enhancements.
 
     METHODS pattern_skips_enhanced_action FOR TESTING.
     METHODS explicit_enhanced_action_fails FOR TESTING.
+    METHODS z_facade_skips_enhanced_action FOR TESTING.
+    METHODS name_includes_pattern_match FOR TESTING.
+    METHODS name_enables_explicit_action FOR TESTING.
+    METHODS star_includes_pattern_match FOR TESTING.
+    METHODS star_enables_explicit_action FOR TESTING.
+    METHODS prefix_includes_pattern_match FOR TESTING.
+    METHODS prefix_enables_explicit_action FOR TESTING.
+    METHODS exclusion_overrides_wildcard FOR TESTING.
+    METHODS exclusion_includes_nothing FOR TESTING.
+    METHODS unrelated_exclusion_adds_none FOR TESTING.
+    METHODS item_associations_are_left_out FOR TESTING.
+    METHODS explicit_item_is_rejected FOR TESTING.
+    METHODS inclusion_allows_item FOR TESTING.
+    METHODS inclusion_allows_item_assocs FOR TESTING.
+    METHODS unknown_enhancement_fails FOR TESTING.
+    METHODS unmatched_pattern_fails FOR TESTING.
+    METHODS enhancement_lines_round_trip FOR TESTING.
+    METHODS lowercase_bo_finds_enhancement FOR TESTING.
+    METHODS unknown_bo_raises_access FOR TESTING.
+    METHODS action_uses_enhancement FOR TESTING.
+    METHODS association_uses_node_origin FOR TESTING.
+    METHODS shared_enhancement_occurs_once FOR TESTING.
+    METHODS archive_uses_no_enhancement FOR TESTING.
+    METHODS pattern_uses_no_enhancement FOR TESTING.
+    METHODS excluded_action_uses_none FOR TESTING.
+    METHODS empty_selection_uses_none FOR TESTING.
 ENDCLASS.
 
 
@@ -1062,19 +1108,50 @@ ENDCLASS.
 CLASS ltcl_build_with_enhancement IMPLEMENTATION.
 
   METHOD class_setup.
-    " BOPF also reads this table, so keep its complete configuration before creating the double
+    DATA actions TYPE STANDARD TABLE OF /bobf/act_list WITH EMPTY KEY.
+    DATA business_objects TYPE STANDARD TABLE OF /bobf/obm_bo WITH EMPTY KEY.
+    DATA nodes TYPE STANDARD TABLE OF /bobf/obm_node WITH EMPTY KEY.
+
+    " BOPF reads these tables too, so copy its complete configuration before creating the doubles
     SELECT FROM /bobf/act_list
       FIELDS *
       ORDER BY PRIMARY KEY
       INTO TABLE @actions.
     cl_abap_unit_assert=>assert_subrc( msg = `The BOPF action configuration must be available` ).
+    SELECT FROM /bobf/obm_bo
+      FIELDS *
+      ORDER BY PRIMARY KEY
+      INTO TABLE @business_objects.
+    cl_abap_unit_assert=>assert_subrc( msg = `The BOPF business objects must be available` ).
+    SELECT FROM /bobf/obm_node
+      FIELDS *
+      ORDER BY PRIMARY KEY
+      INTO TABLE @nodes.
+    cl_abap_unit_assert=>assert_subrc( msg = `The BOPF nodes must be available` ).
+
+    " Leave SUPER_BO_KEY initial so BOPF itself does not load the synthetic enhancement
+    INSERT VALUE #( bo_name       = 'ZENH_ORDER'
+                    extension     = abap_true
+                    super_bo_name = business_object_name ) INTO TABLE business_objects.
+    INSERT VALUE #( name      = 'ZENH_ORDER'
+                    extension = abap_true
+                    act_key   = /bobf/if_demo_sales_order_c=>sc_action-root-deliver
+                    act_name  = 'DELIVER' ) INTO TABLE actions.
+    INSERT VALUE #( name      = 'ZENH_ORDER'
+                    extension = abap_true
+                    node_key  = /bobf/if_demo_sales_order_c=>sc_node-item
+                    node_name = 'ITEM' ) INTO TABLE nodes.
 
     environment = cl_osql_test_environment=>create(
         i_dependency_list = VALUE #( ( 'TADIR' )
-                                     ( '/BOBF/ACT_LIST' ) ) ).
-    INSERT VALUE #( name     = 'ZENH_ORDER'
-                    act_key  = /bobf/if_demo_sales_order_c=>sc_action-root-deliver
-                    act_name = 'DELIVER' ) INTO TABLE actions.
+                                     ( '/BOBF/ACT_LIST' )
+                                     ( '/BOBF/OBM_BO' )
+                                     ( '/BOBF/OBM_NODE' ) ) ).
+    environment->insert_test_data( i_data = business_objects ).
+    environment->insert_test_data( i_data = actions ).
+    environment->insert_test_data( i_data = nodes ).
+    environment->insert_test_data( i_data = VALUE directory_entries(
+        ( pgmid = 'R3TR' object = 'BOBX' obj_name = 'ZENH_ORDER' devclass = 'ZORDER_ENH' ) ) ).
   ENDMETHOD.
 
 
@@ -1084,27 +1161,23 @@ CLASS ltcl_build_with_enhancement IMPLEMENTATION.
 
 
   METHOD setup.
-    environment->clear_doubles( ).
-    environment->insert_test_data( i_data = actions ).
     generator = NEW #( ).
   ENDMETHOD.
 
 
-  METHOD pattern_skips_enhanced_action.
-    " Given the sales order with DELIVER added by ZENH_ORDER
-    DATA(selection_lines) = VALUE string_table( ( `action ROOT.*` ) ).
-
-    " When a facade in a namespace selects all root actions
+  METHOD build_facade.
     generator->build(
-        EXPORTING business_object = `/BOBF/DEMO_SALES_ORDER`
-                  class_name      = `/ABCD/CL_ORDER_FACADE`
-                  package         = `/ABCD/ORDER`
+        EXPORTING business_object = business_object_name
+                  class_name      = class_name
+                  package         = package
                   selection       = selection_lines
-        IMPORTING facade          = DATA(facade)
-                  errors          = DATA(errors)
-                  notes           = DATA(notes) ).
+        IMPORTING facade          = facade
+                  errors          = errors
+                  notes           = notes ).
+  ENDMETHOD.
 
-    " Then ARCHIVE remains available and the only omission names the enhancement behind DELIVER
+
+  METHOD assert_delivery_left_out.
     cl_abap_unit_assert=>assert_initial( errors ).
     cl_abap_unit_assert=>assert_true(
         act = xsdbool( line_exists( facade-methods[ name = `EXECUTE_ARCHIVE` ] ) )
@@ -1118,24 +1191,371 @@ CLASS ltcl_build_with_enhancement IMPLEMENTATION.
   ENDMETHOD.
 
 
+  METHOD assert_delivery_generated.
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_initial( notes-left_out ).
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( facade-methods[ name = `EXECUTE_DELIVER` ] ) )
+        msg = `EXECUTE_DELIVER must be generated` ).
+  ENDMETHOD.
+
+
+  METHOD assert_order_enhancement.
+    cl_abap_unit_assert=>assert_equals(
+        act = enhancements
+        exp = VALUE zcl_bfw_enhancements=>enhancements(
+            ( name            = `ZENH_ORDER`
+              enhanced_object = business_object_name
+              package         = `ZORDER_ENH`
+              is_customer     = abap_true ) ) ).
+  ENDMETHOD.
+
+
+  METHOD get_used_enhancements.
+    result = generator->get_used_enhancements( business_object = business_object_name
+                                               selection       = selection ).
+  ENDMETHOD.
+
+
+  METHOD pattern_skips_enhanced_action.
+    " Given the sales order with DELIVER added by ZENH_ORDER
+    " When a facade in a namespace selects all root actions
+    build_facade( VALUE #( ( `action ROOT.*` ) ) ).
+
+    " Then ARCHIVE remains available and the only omission names the enhancement behind DELIVER
+    assert_delivery_left_out( ).
+  ENDMETHOD.
+
+
   METHOD explicit_enhanced_action_fails.
     " Given the sales order with DELIVER added by ZENH_ORDER
-    DATA(selection_lines) = VALUE string_table( ( `action ROOT.DELIVER` ) ).
-
     " When a facade in a namespace selects DELIVER explicitly
-    generator->build(
-        EXPORTING business_object = `/BOBF/DEMO_SALES_ORDER`
-                  class_name      = `/ABCD/CL_ORDER_FACADE`
-                  package         = `/ABCD/ORDER`
-                  selection       = selection_lines
-        IMPORTING errors          = DATA(errors)
-                  notes           = DATA(notes) ).
+    build_facade( VALUE #( ( `action ROOT.DELIVER` ) ) ).
 
     " Then the enhancement causes the only error and no omission note
     cl_abap_unit_assert=>assert_equals(
         act = errors
         exp = VALUE string_table( ( deliver_problem ) ) ).
     cl_abap_unit_assert=>assert_initial( notes-left_out ).
+    cl_abap_unit_assert=>assert_false( xsdbool( line_exists( facade-methods[ name = `EXECUTE_DELIVER` ] ) ) ).
+  ENDMETHOD.
+
+
+  METHOD z_facade_skips_enhanced_action.
+    " Given a Z facade without an enhancement selection
+    " When selecting all root actions
+    build_facade( selection_lines = VALUE #( ( `action ROOT.*` ) )
+                  class_name      = `ZCL_ORDER_FACADE`
+                  package         = `ZORDER` ).
+
+    " Then DELIVER is omitted for the same reason as in a namespace
+    assert_delivery_left_out( ).
+  ENDMETHOD.
+
+
+  METHOD name_includes_pattern_match.
+    " Given a namespaced facade including ZENH_ORDER by name
+    " When selecting all root actions
+    build_facade( VALUE #( ( `customer_enhancement ZENH_ORDER` )
+                           ( `action ROOT.*` ) ) ).
+
+    " Then DELIVER is generated without errors or omissions
+    assert_delivery_generated( ).
+  ENDMETHOD.
+
+
+  METHOD name_enables_explicit_action.
+    " Given a namespaced facade including ZENH_ORDER by name
+    " When selecting DELIVER explicitly
+    build_facade( VALUE #( ( `customer_enhancement ZENH_ORDER` )
+                           ( `action ROOT.DELIVER` ) ) ).
+
+    " Then DELIVER is generated without errors or omissions
+    assert_delivery_generated( ).
+  ENDMETHOD.
+
+
+  METHOD star_includes_pattern_match.
+    " Given a namespaced facade including all customer enhancements
+    " When selecting all root actions
+    build_facade( VALUE #( ( `customer_enhancement *` )
+                           ( `action ROOT.*` ) ) ).
+
+    " Then DELIVER is generated without errors or omissions
+    assert_delivery_generated( ).
+  ENDMETHOD.
+
+
+  METHOD star_enables_explicit_action.
+    " Given a namespaced facade including all customer enhancements
+    " When selecting DELIVER explicitly
+    build_facade( VALUE #( ( `customer_enhancement *` )
+                           ( `action ROOT.DELIVER` ) ) ).
+
+    " Then DELIVER is generated without errors or omissions
+    assert_delivery_generated( ).
+  ENDMETHOD.
+
+
+  METHOD prefix_includes_pattern_match.
+    " Given a namespaced facade including enhancements starting with ZENH
+    " When selecting all root actions
+    build_facade( VALUE #( ( `customer_enhancement ZENH*` )
+                           ( `action ROOT.*` ) ) ).
+
+    " Then DELIVER is generated without errors or omissions
+    assert_delivery_generated( ).
+  ENDMETHOD.
+
+
+  METHOD prefix_enables_explicit_action.
+    " Given a namespaced facade including enhancements starting with ZENH
+    " When selecting DELIVER explicitly
+    build_facade( VALUE #( ( `customer_enhancement ZENH*` )
+                           ( `action ROOT.DELIVER` ) ) ).
+
+    " Then DELIVER is generated without errors or omissions
+    assert_delivery_generated( ).
+  ENDMETHOD.
+
+
+  METHOD exclusion_overrides_wildcard.
+    " Given a selection including all enhancements except ZENH_ORDER
+    " When selecting all root actions
+    build_facade( VALUE #( ( `customer_enhancement *` )
+                           ( `exclude customer_enhancement ZENH_ORDER` )
+                           ( `action ROOT.*` ) ) ).
+
+    " Then the exclusion keeps DELIVER out
+    assert_delivery_left_out( ).
+  ENDMETHOD.
+
+
+  METHOD exclusion_includes_nothing.
+    " Given an exclusion without an inclusion
+    " When selecting all root actions
+    build_facade( VALUE #( ( `exclude customer_enhancement ZENH_ORDER` )
+                           ( `action ROOT.*` ) ) ).
+
+    " Then the enhancement behind DELIVER is still missing
+    assert_delivery_left_out( ).
+  ENDMETHOD.
+
+
+  METHOD unrelated_exclusion_adds_none.
+    " Given only an exclusion that does not match ZENH_ORDER
+    " When selecting all root actions
+    build_facade( VALUE #( ( `exclude customer_enhancement Y*` )
+                           ( `action ROOT.*` ) ) ).
+
+    " Then the other enhancements are not implicitly included
+    assert_delivery_left_out( ).
+  ENDMETHOD.
+
+
+  METHOD item_associations_are_left_out.
+    " Given an enhancement that added ITEM but none of its associations
+    " When selecting all associations of that node without the enhancement
+    build_facade( VALUE #( ( `association ITEM.*` ) ) ).
+
+    " Then only the constructor and selection remain and every omission names the node's enhancement
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_equals(
+        act = VALUE string_table( FOR method IN facade-methods ( method-name ) )
+        exp = VALUE string_table( ( `CONSTRUCTOR` ) ( `GET_SELECTION` ) ) ).
+    cl_abap_unit_assert=>assert_not_initial( notes-left_out ).
+    LOOP AT notes-left_out ASSIGNING FIELD-SYMBOL(<reason>).
+      cl_abap_unit_assert=>assert_char_cp(
+          act = <reason>
+          exp = `association ITEM.*: added by the customer enhancement ZENH_ORDER, which is not included` ).
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD explicit_item_is_rejected.
+    " Given the ITEM node added by ZENH_ORDER
+    " When selecting ITEM by name without the enhancement
+    build_facade( VALUE #( ( `node ITEM` ) ) ).
+
+    " Then the missing enhancement causes an error and no reader is generated
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table(
+            ( `node ITEM: added by the customer enhancement ZENH_ORDER, which is not included` ) ) ).
+    cl_abap_unit_assert=>assert_initial( notes-left_out ).
+    cl_abap_unit_assert=>assert_false( xsdbool( line_exists( facade-methods[ name = `READ_ITEM` ] ) ) ).
+  ENDMETHOD.
+
+
+  METHOD inclusion_allows_item.
+    " Given the enhancement that added ITEM
+    " When including it alongside the node
+    build_facade( VALUE #( ( `customer_enhancement ZENH_ORDER` )
+                           ( `node ITEM` ) ) ).
+
+    " Then the facade can read ITEM
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_initial( notes-left_out ).
+    cl_abap_unit_assert=>assert_true( xsdbool( line_exists( facade-methods[ name = `READ_ITEM` ] ) ) ).
+  ENDMETHOD.
+
+
+  METHOD inclusion_allows_item_assocs.
+    " Given an enhancement that added ITEM but none of its associations
+    " When including it alongside the association pattern
+    build_facade( VALUE #( ( `customer_enhancement ZENH_ORDER` )
+                           ( `association ITEM.*` ) ) ).
+
+    " Then the facade can navigate from ITEM and no association is omitted
+    cl_abap_unit_assert=>assert_initial( errors ).
+    cl_abap_unit_assert=>assert_initial( notes-left_out ).
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( facade-methods[ description = `Association ITEM.TO_ROOT` ] ) )
+        msg = `The facade must navigate from ITEM to ROOT` ).
+    cl_abap_unit_assert=>assert_true(
+        act = xsdbool( line_exists( facade-methods[ description = `Association ITEM.TO_PARENT` ] ) )
+        msg = `The facade must navigate from ITEM to its parent` ).
+  ENDMETHOD.
+
+
+  METHOD unknown_enhancement_fails.
+    " Given a sales order enhanced only by ZENH_ORDER
+    " When including another enhancement by name
+    build_facade( VALUE #( ( `customer_enhancement ZENH_OTHER` ) ) ).
+
+    " Then the error names the unmatched line and the business object
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table(
+            ( `Line "customer_enhancement ZENH_OTHER": matches no customer enhancement of /BOBF/DEMO_SALES_ORDER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD unmatched_pattern_fails.
+    " Given a sales order without enhancements starting with Y
+    " When including a pattern limited to those enhancements
+    build_facade( VALUE #( ( `customer_enhancement Y*` ) ) ).
+
+    " Then the error names the unmatched pattern and the business object
+    cl_abap_unit_assert=>assert_equals(
+        act = errors
+        exp = VALUE string_table(
+            ( `Line "customer_enhancement Y*": matches no customer enhancement of /BOBF/DEMO_SALES_ORDER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD enhancement_lines_round_trip.
+    " Given a facade with an enhancement inclusion and exclusion
+    build_facade( VALUE #( ( `Customer_Enhancement zenh_order` )
+                           ( `action ROOT.*` )
+                           ( `EXCLUDE customer_enhancement zenh_order` ) ) ).
+    cl_abap_unit_assert=>assert_initial( errors ).
+
+    " When reading the selection stored in the facade
+    DATA(selection_lines) = generator->get_selection_from_source( facade-methods[ name = `GET_SELECTION` ]-source ).
+
+    " Then both lines survive normalization in their original positions
+    cl_abap_unit_assert=>assert_equals(
+        act = selection_lines
+        exp = VALUE string_table( ( `customer_enhancement ZENH_ORDER` )
+                                  ( `action ROOT.*` )
+                                  ( `exclude customer_enhancement ZENH_ORDER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD lowercase_bo_finds_enhancement.
+    " Given the enhanced sales order
+    " When requesting its customer enhancements by lower-case business object name
+    DATA(customer_enhancements) = generator->get_customer_enhancements( `/bobf/demo_sales_order` ).
+
+    " Then the only enhancement names the order and its package
+    assert_order_enhancement( customer_enhancements ).
+  ENDMETHOD.
+
+
+  METHOD unknown_bo_raises_access.
+    " Given a name outside the BOPF configuration
+    " When requesting customer enhancements
+    TRY.
+        generator->get_customer_enhancements( `ZBFW_UNKNOWN_BUSINESS_OBJECT` ).
+      CATCH zcx_bfw_access.
+        " Then the generator reports the unknown business object
+        RETURN.
+    ENDTRY.
+    cl_abap_unit_assert=>fail( `An unknown business object must raise ZCX_BFW_ACCESS` ).
+  ENDMETHOD.
+
+
+  METHOD action_uses_enhancement.
+    " Given the explicitly selected action added by ZENH_ORDER
+    " When looking up its enhancements
+    DATA(used_enhancements) = get_used_enhancements( VALUE #( ( `action ROOT.DELIVER` ) ) ).
+
+    " Then the action needs the order enhancement
+    assert_order_enhancement( used_enhancements ).
+  ENDMETHOD.
+
+
+  METHOD association_uses_node_origin.
+    " Given an association defined on ITEM but absent from the enhancement itself
+    " When looking up its enhancements
+    DATA(used_enhancements) = get_used_enhancements( VALUE #( ( `association ITEM.TO_ROOT` ) ) ).
+
+    " Then the association needs the enhancement that added its source node
+    assert_order_enhancement( used_enhancements ).
+  ENDMETHOD.
+
+
+  METHOD shared_enhancement_occurs_once.
+    " Given an action and an association whose source node came from the same enhancement
+    DATA(selection_lines) = VALUE string_table( ( `action ROOT.DELIVER` )
+                                                ( `association ITEM.TO_ROOT` ) ).
+
+    " When looking up enhancements for both entries
+    DATA(used_enhancements) = get_used_enhancements( selection_lines ).
+
+    " Then the enhancement occurs only once
+    assert_order_enhancement( used_enhancements ).
+  ENDMETHOD.
+
+
+  METHOD archive_uses_no_enhancement.
+    " Given the action defined by the sales order itself
+    " When looking up its enhancements
+    DATA(used_enhancements) = get_used_enhancements( VALUE #( ( `action ROOT.ARCHIVE` ) ) ).
+
+    " Then the enhancement behind DELIVER is unnecessary
+    cl_abap_unit_assert=>assert_initial( used_enhancements ).
+  ENDMETHOD.
+
+
+  METHOD pattern_uses_no_enhancement.
+    " Given a pattern that would match the enhanced action
+    " When looking up enhancements without resolving that pattern
+    DATA(used_enhancements) = get_used_enhancements( VALUE #( ( `action *` ) ) ).
+
+    " Then the pattern alone requires no enhancement
+    cl_abap_unit_assert=>assert_initial( used_enhancements ).
+  ENDMETHOD.
+
+
+  METHOD excluded_action_uses_none.
+    " Given an exclusion naming the enhanced action
+    " When looking up the enhancements in use
+    DATA(used_enhancements) = get_used_enhancements( VALUE #( ( `exclude action ROOT.DELIVER` ) ) ).
+
+    " Then excluding the action does not require the enhancement
+    cl_abap_unit_assert=>assert_initial( used_enhancements ).
+  ENDMETHOD.
+
+
+  METHOD empty_selection_uses_none.
+    " Given an enhanced sales order
+    " When looking up enhancements for an empty selection
+    DATA(used_enhancements) = get_used_enhancements( VALUE #( ) ).
+
+    " Then no enhancement is needed
+    cl_abap_unit_assert=>assert_initial( used_enhancements ).
   ENDMETHOD.
 ENDCLASS.
 
@@ -1197,6 +1617,9 @@ CLASS ltcl_build_from_patterns DEFINITION FINAL FOR TESTING
     METHODS pattern_rejects_alias FOR TESTING.
     METHODS exclusion_rejects_alias FOR TESTING.
     METHODS dependent_object_rejects_alias FOR TESTING.
+    METHODS enhancement_rejects_alias FOR TESTING.
+    METHODS wildcard_needs_no_enhancement FOR TESTING.
+    METHODS no_enhancements_are_used FOR TESTING.
     METHODS unknown_keyword_is_rejected FOR TESTING.
     METHODS pattern_selection_round_trips FOR TESTING.
     METHODS wildcards_identify_patterns FOR TESTING.
@@ -1271,9 +1694,12 @@ CLASS ltcl_build_from_patterns IMPLEMENTATION.
 
 
   METHOD assert_alias_error.
+    CONSTANTS reason TYPE string
+      VALUE `a pattern, an exclusion, a dependent object or a customer enhancement has no alias`.
+
     cl_abap_unit_assert=>assert_equals(
         act = errors
-        exp = VALUE string_table( ( |Line "{ line }": a pattern, an exclusion or a dependent object has no alias| ) ) ).
+        exp = VALUE string_table( ( |Line "{ line }": { reason }| ) ) ).
   ENDMETHOD.
 
 
@@ -1562,6 +1988,45 @@ CLASS ltcl_build_from_patterns IMPLEMENTATION.
 
     " Then the alias error quotes the original dependent object line
     assert_alias_error( line ).
+  ENDMETHOD.
+
+
+  METHOD enhancement_rejects_alias.
+    " Given an alias on a named customer enhancement
+    DATA(line) = `customer_enhancement ZENH_ORDER = order`.
+
+    " When parsing the line
+    parse_invalid_line( line ).
+
+    " Then the alias error quotes the original enhancement line
+    assert_alias_error( line ).
+  ENDMETHOD.
+
+
+  METHOD wildcard_needs_no_enhancement.
+    " Given the demo sales order without customer enhancements
+    cl_abap_unit_assert=>assert_initial( generator->get_customer_enhancements( `/BOBF/DEMO_SALES_ORDER` ) ).
+
+    " When including all customer enhancements alongside an action
+    build_facade( VALUE #( ( `customer_enhancement *` )
+                           ( `action ROOT.DELIVER` ) ) ).
+
+    " Then the empty match is valid and the action remains available
+    assert_method_names( VALUE #( ( `EXECUTE_DELIVER` ) ) ).
+  ENDMETHOD.
+
+
+  METHOD no_enhancements_are_used.
+    " Given the demo sales order without customer enhancements
+    DATA(selection_lines) = VALUE string_table( ( `action ROOT.DELIVER` ) ).
+
+    " When looking up the enhancements needed by the action
+    DATA(used_enhancements) = generator->get_used_enhancements(
+        business_object = `/BOBF/DEMO_SALES_ORDER`
+        selection       = selection_lines ).
+
+    " Then no enhancement is needed
+    cl_abap_unit_assert=>assert_initial( used_enhancements ).
   ENDMETHOD.
 
 

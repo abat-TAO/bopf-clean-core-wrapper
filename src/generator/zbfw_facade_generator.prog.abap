@@ -2,9 +2,10 @@
 "! alternative key, action or query, each delegating to the BOPF wrapper engine. Enter the name of an existing
 "! facade and press Enter to load its selection, business object and package. F4 on a selection lists the names
 "! of the business object; the chosen ones are added. A pattern such as * selects all names of its kind; the tab
-"! "Exclude Single Values" and the dependent objects narrow the patterns down. The result lists what a pattern found
-"! but had to leave out, such as customer objects for a facade with a namespace. Never edit a generated class by hand;
-"! change the selection here and generate again.
+"! "Exclude Single Values" and the dependent objects narrow the patterns down. What customer enhancements added to the
+"! business object only gets into the facade if you include these enhancements. The result lists what a pattern found
+"! but had to leave out, with the reason. Never edit a generated class by hand; change the selection here and generate
+"! again.
 REPORT zbfw_facade_generator.
 
 DATA selection_name TYPE c LENGTH 70.
@@ -24,6 +25,7 @@ SELECT-OPTIONS s_altkey FOR selection_name NO INTERVALS.
 SELECT-OPTIONS s_action FOR selection_name NO INTERVALS.
 SELECT-OPTIONS s_query FOR selection_name NO INTERVALS.
 SELECT-OPTIONS s_depobj FOR selection_name NO INTERVALS.
+SELECT-OPTIONS s_enhanc FOR selection_name NO INTERVALS.
 SELECTION-SCREEN END OF BLOCK entries.
 
 
@@ -37,7 +39,7 @@ CLASS lcl_facade_report DEFINITION FINAL CREATE PUBLIC.
     METHODS generate.
 
     "! Lists the names of one kind for the business object on the screen and adds the chosen ones
-    "! @parameter kind    | One of ZCL_BFW_METADATA=>SELECTABLE_KINDS
+    "! @parameter kind    | One of ZCL_BFW_FACADE_GENERATOR=>KINDS
     "! @parameter options | Select-option the chosen names are added to, without duplicates
     METHODS show_value_help
       IMPORTING
@@ -61,6 +63,12 @@ CLASS lcl_facade_report DEFINITION FINAL CREATE PUBLIC.
       RETURNING
         VALUE(result) TYPE string_table.
 
+    "! Customer enhancements that the facade on the screen uses, although its selection does not name them: it was
+    "! generated before the screen asked for them. Without them it would lose the methods they added.
+    METHODS get_used_enhancements
+      RETURNING
+        VALUE(result) TYPE selection_options.
+
     METHODS get_result_lines
       IMPORTING
         facade        TYPE zcl_bfw_facade_generator=>facade
@@ -79,6 +87,13 @@ CLASS lcl_facade_report DEFINITION FINAL CREATE PUBLIC.
       IMPORTING
         business_object TYPE string
         kind            TYPE string
+      RETURNING
+        VALUE(result)   TYPE zcl_bfw_metadata=>selectable_names.
+
+    "! Customer enhancements, each with what it enhances and its package
+    METHODS get_enhancement_names
+      IMPORTING
+        business_object TYPE string
       RETURNING
         VALUE(result)   TYPE zcl_bfw_metadata=>selectable_names.
 
@@ -156,8 +171,13 @@ CLASS lcl_facade_report IMPLEMENTATION.
           INSERT option INTO TABLE s_query.
         WHEN zcl_bfw_facade_generator=>kinds-dependent_object.
           INSERT option INTO TABLE s_depobj.
+        WHEN zcl_bfw_facade_generator=>kinds-customer_enhancement.
+          INSERT option INTO TABLE s_enhanc.
       ENDCASE.
     ENDLOOP.
+    IF s_enhanc[] IS INITIAL.
+      s_enhanc[] = get_used_enhancements( ).
+    ENDIF.
   ENDMETHOD.
 
 
@@ -201,7 +221,8 @@ CLASS lcl_facade_report IMPLEMENTATION.
                                                  ( LINES OF s_altkey[] )
                                                  ( LINES OF s_action[] )
                                                  ( LINES OF s_query[] )
-                                                 ( LINES OF s_depobj[] ) ).
+                                                 ( LINES OF s_depobj[] )
+                                                 ( LINES OF s_enhanc[] ) ).
     result = VALUE #( FOR given IN all_options WHERE ( option <> 'EQ' AND option <> 'CP' )
                       ( |{ given-low }: option { given-option } is not supported; enter single values or patterns| ) ).
   ENDMETHOD.
@@ -222,6 +243,21 @@ CLASS lcl_facade_report IMPLEMENTATION.
     IF result IS INITIAL.
       result = generator->get_selection_from_source( selection_source ).
     ENDIF.
+  ENDMETHOD.
+
+
+  METHOD get_used_enhancements.
+    TRY.
+        DATA(enhancements) = NEW zcl_bfw_facade_generator( )->get_used_enhancements(
+                               business_object = p_bo
+                               selection       = get_previous_selection( ) ).
+      CATCH zcx_bfw_access.
+        " Generating the facade reports what is wrong with its business object
+        RETURN.
+    ENDTRY.
+    result = VALUE #( FOR enhancement IN enhancements ( sign   = 'I'
+                                                        option = 'EQ'
+                                                        low    = enhancement-name ) ).
   ENDMETHOD.
 
 
@@ -352,6 +388,11 @@ CLASS lcl_facade_report IMPLEMENTATION.
 
 
   METHOD get_selectable_names.
+    IF kind = zcl_bfw_facade_generator=>kinds-customer_enhancement.
+      result = get_enhancement_names( business_object ).
+      RETURN.
+    ENDIF.
+
     " The factory refuses business objects that are not classic BOPF
     zcl_bfw_factory=>get_business_object( business_object ).
     TRY.
@@ -365,6 +406,14 @@ CLASS lcl_facade_report IMPLEMENTATION.
   ENDMETHOD.
 
 
+  METHOD get_enhancement_names.
+    DATA(enhancements) = NEW zcl_bfw_facade_generator( )->get_customer_enhancements( business_object ).
+    result = VALUE #( FOR enhancement IN enhancements
+                      ( name = enhancement-name
+                        info = |{ enhancement-enhanced_object }, package { enhancement-package }| ) ).
+  ENDMETHOD.
+
+
   METHOD is_screen_empty.
     result = xsdbool( p_bo IS INITIAL
                   AND s_nodes[] IS INITIAL
@@ -373,7 +422,8 @@ CLASS lcl_facade_report IMPLEMENTATION.
                   AND s_altkey[] IS INITIAL
                   AND s_action[] IS INITIAL
                   AND s_query[] IS INITIAL
-                  AND s_depobj[] IS INITIAL ).
+                  AND s_depobj[] IS INITIAL
+                  AND s_enhanc[] IS INITIAL ).
   ENDMETHOD.
 
 
@@ -391,7 +441,9 @@ CLASS lcl_facade_report IMPLEMENTATION.
                       ( LINES OF to_selection_lines( kind    = zcl_bfw_facade_generator=>kinds-query
                                                      options = s_query[] ) )
                       ( LINES OF to_selection_lines( kind    = zcl_bfw_facade_generator=>kinds-dependent_object
-                                                     options = s_depobj[] ) ) ).
+                                                     options = s_depobj[] ) )
+                      ( LINES OF to_selection_lines( kind    = zcl_bfw_facade_generator=>kinds-customer_enhancement
+                                                     options = s_enhanc[] ) ) ).
   ENDMETHOD.
 
 
@@ -422,6 +474,7 @@ AT SELECTION-SCREEN ON p_facade.
   s_action = VALUE #( s_action[ 1 ] OPTIONAL ).
   s_query = VALUE #( s_query[ 1 ] OPTIONAL ).
   s_depobj = VALUE #( s_depobj[ 1 ] OPTIONAL ).
+  s_enhanc = VALUE #( s_enhanc[ 1 ] OPTIONAL ).
 
 
 AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_nodes-low.
@@ -464,6 +517,12 @@ AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_depobj-low.
   NEW lcl_facade_report( )->show_value_help( EXPORTING kind    = zcl_bfw_metadata=>selectable_kinds-dependent_object
                                              CHANGING  options = s_depobj[] ).
   s_depobj = VALUE #( s_depobj[ 1 ] OPTIONAL ).
+
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_enhanc-low.
+  NEW lcl_facade_report( )->show_value_help( EXPORTING kind    = zcl_bfw_facade_generator=>kinds-customer_enhancement
+                                             CHANGING  options = s_enhanc[] ).
+  s_enhanc = VALUE #( s_enhanc[ 1 ] OPTIONAL ).
 
 
 START-OF-SELECTION.

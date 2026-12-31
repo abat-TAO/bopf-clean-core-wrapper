@@ -10,8 +10,8 @@ CLASS ltcl_facade_guard DEFINITION FINAL FOR TESTING
     TYPES actions TYPE STANDARD TABLE OF /bobf/act_list WITH EMPTY KEY.
     TYPES queries TYPE STANDARD TABLE OF /bobf/obm_query WITH EMPTY KEY.
 
-    CONSTANTS order_association_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000001'.
-    CONSTANTS log_root_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000009'.
+    CONSTANTS missing_enhancement TYPE string
+      VALUE `added by the customer enhancement ZENH_ORDER, which is not included`.
 
     CLASS-DATA environment TYPE REF TO if_osql_test_environment.
 
@@ -19,12 +19,26 @@ CLASS ltcl_facade_guard DEFINITION FINAL FOR TESTING
     CLASS-METHODS class_teardown.
     METHODS setup.
     METHODS get_namespaced_guard
+      IMPORTING
+        package       TYPE string DEFAULT `/ABCD/MAIN`
       RETURNING
         VALUE(result) TYPE REF TO zcl_bfw_facade_guard.
     METHODS insert_yard_entries.
-    METHODS insert_order_association.
-    METHODS insert_log_root.
-    METHODS get_log_association
+    METHODS get_order_action
+      IMPORTING
+        package       TYPE string DEFAULT `ZORDER_ENH`
+      RETURNING
+        VALUE(result) TYPE zcl_bfw_facade_guard=>entry.
+    METHODS get_copy_action
+      RETURNING
+        VALUE(result) TYPE zcl_bfw_facade_guard=>entry.
+    METHODS get_shared_action
+      RETURNING
+        VALUE(result) TYPE zcl_bfw_facade_guard=>entry.
+    METHODS get_standard_action
+      IMPORTING
+        enhancement   TYPE string
+        package       TYPE string OPTIONAL
       RETURNING
         VALUE(result) TYPE zcl_bfw_facade_guard=>entry.
     METHODS insert_local_type
@@ -43,22 +57,29 @@ CLASS ltcl_facade_guard DEFINITION FINAL FOR TESTING
     METHODS sap_yard_names_are_allowed FOR TESTING.
     METHODS sap_node_type_is_checked FOR TESTING.
     METHODS enhancement_node_is_rejected FOR TESTING.
-    METHODS association_definer_is_checked FOR TESTING.
-    METHODS node_definer_is_checked FOR TESTING.
-    METHODS altkey_definer_is_checked FOR TESTING.
-    METHODS action_definer_is_checked FOR TESTING.
-    METHODS query_definer_is_checked FOR TESTING.
-    METHODS sap_definer_is_allowed FOR TESTING.
-    METHODS unknown_origin_is_allowed FOR TESTING.
-    METHODS empty_origin_keys_are_allowed FOR TESTING.
-    METHODS second_key_finds_enhancement FOR TESTING.
-    METHODS third_key_finds_enhancement FOR TESTING.
-    METHODS unknown_origins_are_allowed FOR TESTING.
-    METHODS first_matching_key_wins FOR TESTING.
-    METHODS name_precedes_definer FOR TESTING.
-    METHODS definer_precedes_class FOR TESTING.
+    METHODS namespace_requires_inclusion FOR TESTING.
+    METHODS z_facade_requires_inclusion FOR TESTING.
+    METHODS y_facade_requires_inclusion FOR TESTING.
+    METHODS inclusion_allows_y_and_z FOR TESTING.
+    METHODS enhancement_precedes_names FOR TESTING.
+    METHODS one_inclusion_is_not_enough FOR TESTING.
+    METHODS both_enhancements_are_allowed FOR TESTING.
+    METHODS inclusions_accumulate FOR TESTING.
+    METHODS sap_enhancement_is_allowed FOR TESTING.
+    METHODS partner_enhancement_is_allowed FOR TESTING.
+    METHODS sap_enhancement_checks_class FOR TESTING.
+    METHODS partner_checks_action_name FOR TESTING.
+    METHODS partner_checks_customer_type FOR TESTING.
+    METHODS local_enhancement_is_rejected FOR TESTING.
+    METHODS local_inclusion_is_allowed FOR TESTING.
+    METHODS local_facade_needs_inclusion FOR TESTING.
+    METHODS local_sap_enhancement_fails FOR TESTING.
+    METHODS local_partner_enh_is_rejected FOR TESTING.
+    METHODS inclusion_checks_local_class FOR TESTING.
+    METHODS customer_text_bo_is_rejected FOR TESTING.
+    METHODS z_facade_allows_customer_bo FOR TESTING.
+    METHODS sap_text_bo_is_allowed FOR TESTING.
     METHODS class_precedes_type FOR TESTING.
-    METHODS customer_allows_enhancement FOR TESTING.
     METHODS facade_name_is_uppercase FOR TESTING.
     METHODS customer_facade_allows_y_names FOR TESTING.
     METHODS local_type_is_rejected FOR TESTING.
@@ -97,14 +118,14 @@ CLASS ltcl_facade_guard IMPLEMENTATION.
 
   METHOD get_namespaced_guard.
     result = NEW #( facade_name = `/ABCD/CL_FACADE`
-                    package     = `/ABCD/MAIN` ).
+                    package     = package ).
   ENDMETHOD.
 
 
   METHOD insert_yard_entries.
     environment->insert_test_data( i_data = VALUE nodes(
         ( name = '/SAPYL/YARD_ORDER' node_name = 'YARD_TASK' )
-        ( name = 'ZENH_YARD'         node_name = 'YARD_PLAN' ) ) ).
+        ( name = 'ZENH_YARD'         node_name = 'YARD_PLAN' extension = abap_true ) ) ).
     environment->insert_test_data( i_data = VALUE associations(
         ( name = '/SAPYL/YARD_ORDER' assoc_name = 'YARD_TU' ) ) ).
     environment->insert_test_data( i_data = VALUE alternative_keys(
@@ -116,26 +137,39 @@ CLASS ltcl_facade_guard IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD insert_order_association.
-    environment->insert_test_data( i_data = VALUE associations(
-        ( name = 'ZENH_ORDER' assoc_key = order_association_key assoc_name = 'TO_ROOT' ) ) ).
+  METHOD get_order_action.
+    result = VALUE #( name         = `ROOT.DELIVER`
+                      class_name   = `/ABCD/CL_DELIVER`
+                      type_names   = VALUE #( ( `/ABCD/T_ORDER` ) )
+                      enhancements = VALUE #( ( name            = `ZENH_ORDER`
+                                                enhanced_object = `/ABCD/ORDER`
+                                                package         = package
+                                                is_customer     = abap_true ) ) ).
   ENDMETHOD.
 
 
-  METHOD insert_log_root.
-    environment->insert_test_data( i_data = VALUE nodes(
-        ( name = 'ZENH_STATUS' node_key = log_root_key node_name = 'STATUS_LOG' ) ) ).
+  METHOD get_copy_action.
+    result = get_order_action( ).
+    result-name = `ROOT.YTM_A_COPY`.
+    result-class_name = `YCL_A_COPY`.
+    result-type_names = VALUE #( ( `ZT_COPY` ) ).
   ENDMETHOD.
 
 
-  METHOD get_log_association.
-    CONSTANTS runtime_key TYPE /bobf/conf_key VALUE '0000000000000000000000000000000A'.
+  METHOD get_shared_action.
+    result = get_order_action( ).
+    INSERT VALUE #( name            = `ZENH_SHIPPING`
+                    enhanced_object = `/ABCD/ORDER`
+                    package         = `ZSHIPPING`
+                    is_customer     = abap_true ) INTO TABLE result-enhancements.
+  ENDMETHOD.
 
-    " A dependent association has its runtime key, the root key in the host and its original association key
-    result = VALUE #( name        = `STATUS_LOG.TO_ROOT`
-                      origin_keys = VALUE #( ( key = runtime_key )
-                                             ( key = log_root_key )
-                                             ( key = order_association_key ) ) ).
+
+  METHOD get_standard_action.
+    result = VALUE #( name         = `ROOT.DELIVER`
+                      enhancements = VALUE #( ( name            = enhancement
+                                                enhanced_object = `/ABCD/ORDER`
+                                                package         = package ) ) ).
   ENDMETHOD.
 
 
@@ -289,234 +323,324 @@ CLASS ltcl_facade_guard IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD association_definer_is_checked.
-    " Given an association added by ZENH_ORDER
-    insert_order_association( ).
+  METHOD namespace_requires_inclusion.
+    " Given a facade in a namespace and a customer enhancement
     DATA(guard) = get_namespaced_guard( ).
 
-    " When only its origin key reveals the enhancement
-    DATA(problem) = guard->get_problem( VALUE #( name        = `STATUS_LOG.TO_ROOT`
-                                                 origin_keys = VALUE #( ( key = order_association_key ) )
-                                                 type_names  = VALUE #( ( `/BOBF/T_FRW_KEY` ) ) ) ).
+    " When the action, its class and its types all have neutral names
+    DATA(problem) = guard->get_problem( get_order_action( ) ).
 
-    " Then the problem identifies the enhancement and the facade
+    " Then the enhancement still needs to be included
     cl_abap_unit_assert=>assert_equals(
         act = problem
-        exp = `ZENH_ORDER is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
+        exp = missing_enhancement ).
   ENDMETHOD.
 
 
-  METHOD node_definer_is_checked.
-    " Given a node added by a customer enhancement starting with Y
-    CONSTANTS status_log_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000002'.
-    environment->insert_test_data( i_data = VALUE nodes(
-        ( name = 'YENH_ORDER' node_key = status_log_key node_name = 'STATUS_LOG' ) ) ).
-    DATA(guard) = get_namespaced_guard( ).
+  METHOD z_facade_requires_inclusion.
+    " Given a facade whose name starts with Z
+    DATA(guard) = NEW zcl_bfw_facade_guard( facade_name = `ZCL_FACADE`
+                                            package     = `ZMAIN` ).
 
-    " When checking the neutral node name with its node key
-    DATA(problem) = guard->get_problem( VALUE #( name        = `STATUS_LOG`
-                                                 origin_keys = VALUE #( ( key = status_log_key ) ) ) ).
+    " When the facade has not included the enhancement behind DELIVER
+    DATA(problem) = guard->get_problem( get_order_action( ) ).
 
-    " Then the problem names the enhancement that defines the node
-    cl_abap_unit_assert=>assert_char_cp(
+    " Then the facade must include it too
+    cl_abap_unit_assert=>assert_equals(
         act = problem
-        exp = `*YENH_ORDER*` ).
+        exp = missing_enhancement ).
   ENDMETHOD.
 
 
-  METHOD altkey_definer_is_checked.
-    " Given an alternative key added by ZENH_ORDER
-    CONSTANTS order_number_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000003'.
-    environment->insert_test_data( i_data = VALUE alternative_keys(
-        ( name = 'ZENH_ORDER' altkey_key = order_number_key altkey_name = 'ORDER_NUMBER' ) ) ).
-    DATA(guard) = get_namespaced_guard( ).
+  METHOD y_facade_requires_inclusion.
+    " Given a facade whose name starts with Y
+    DATA(guard) = NEW zcl_bfw_facade_guard( facade_name = `YCL_FACADE`
+                                            package     = `YMAIN` ).
 
-    " When checking the neutral name with the alternative key's own key
-    DATA(problem) = guard->get_problem( VALUE #( name        = `ROOT.ORDER_NUMBER`
-                                                 origin_keys = VALUE #( ( key = order_number_key ) ) ) ).
+    " When the facade has not included the enhancement behind DELIVER
+    DATA(problem) = guard->get_problem( get_order_action( ) ).
 
-    " Then the problem names the enhancement that defines the alternative key
-    cl_abap_unit_assert=>assert_char_cp(
+    " Then the facade must include it too
+    cl_abap_unit_assert=>assert_equals(
         act = problem
-        exp = `*ZENH_ORDER*` ).
+        exp = missing_enhancement ).
   ENDMETHOD.
 
 
-  METHOD action_definer_is_checked.
-    " Given an action added by ZENH_ORDER
-    CONSTANTS release_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000004'.
-    environment->insert_test_data( i_data = VALUE actions(
-        ( name = 'ZENH_ORDER' act_key = release_key act_name = 'RELEASE' ) ) ).
+  METHOD inclusion_allows_y_and_z.
+    " Given a facade in a namespace that includes ZENH_ORDER
     DATA(guard) = get_namespaced_guard( ).
+    guard->include_enhancements( VALUE #( ( `ZENH_ORDER` ) ) ).
 
-    " When checking the neutral action name with its action key
-    DATA(problem) = guard->get_problem( VALUE #( name        = `ROOT.RELEASE`
-                                                 origin_keys = VALUE #( ( key = release_key ) ) ) ).
+    " When the enhancement added an action with a customer name, class and type
+    DATA(problem) = guard->get_problem( get_copy_action( ) ).
 
-    " Then the problem names the enhancement that defines the action
-    cl_abap_unit_assert=>assert_char_cp(
-        act = problem
-        exp = `*ZENH_ORDER*` ).
-  ENDMETHOD.
-
-
-  METHOD query_definer_is_checked.
-    " Given a query added by ZENH_ORDER
-    CONSTANTS open_orders_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000005'.
-    environment->insert_test_data( i_data = VALUE queries(
-        ( name = 'ZENH_ORDER' query_key = open_orders_key query_name = 'OPEN_ORDERS' ) ) ).
-    DATA(guard) = get_namespaced_guard( ).
-
-    " When checking the neutral query name with its query key
-    DATA(problem) = guard->get_problem( VALUE #( name        = `ROOT.OPEN_ORDERS`
-                                                 origin_keys = VALUE #( ( key = open_orders_key ) ) ) ).
-
-    " Then the problem names the enhancement that defines the query
-    cl_abap_unit_assert=>assert_char_cp(
-        act = problem
-        exp = `*ZENH_ORDER*` ).
-  ENDMETHOD.
-
-
-  METHOD sap_definer_is_allowed.
-    " Given the association defined by the SAP business object /SCMTMS/TOR
-    CONSTANTS transportation_order_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000006'.
-    environment->insert_test_data( i_data = VALUE associations(
-        ( name = '/SCMTMS/TOR' assoc_key = transportation_order_key assoc_name = 'TO_ROOT' ) ) ).
-    DATA(guard) = get_namespaced_guard( ).
-
-    " When checking the association with its origin key
-    DATA(problem) = guard->get_problem( VALUE #( name        = `STATUS_LOG.TO_ROOT`
-                                                 origin_keys = VALUE #( ( key = transportation_order_key ) )
-                                                 type_names  = VALUE #( ( `/BOBF/T_FRW_KEY` ) ) ) ).
-
-    " Then the facade may use the association
+    " Then the facade may use all three
     cl_abap_unit_assert=>assert_initial( problem ).
   ENDMETHOD.
 
 
-  METHOD unknown_origin_is_allowed.
-    " Given a customer association with the same name but a different key
-    CONSTANTS unknown_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000007'.
-    insert_order_association( ).
+  METHOD enhancement_precedes_names.
+    " Given a facade in a namespace without ZENH_ORDER
     DATA(guard) = get_namespaced_guard( ).
 
-    " When no configuration entry has the supplied origin key
-    DATA(problem) = guard->get_problem( VALUE #( name        = `STATUS_LOG.TO_ROOT`
-                                                 origin_keys = VALUE #( ( key = unknown_key ) )
-                                                 type_names  = VALUE #( ( `/BOBF/T_FRW_KEY` ) ) ) ).
+    " When the action, class and type are also customer objects
+    DATA(problem) = guard->get_problem( get_copy_action( ) ).
 
-    " Then the matching name alone does not implicate the enhancement
+    " Then the missing enhancement takes precedence over all three names
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = missing_enhancement ).
+  ENDMETHOD.
+
+
+  METHOD one_inclusion_is_not_enough.
+    " Given two enhancements behind an action and only the first included
+    DATA(guard) = get_namespaced_guard( ).
+    guard->include_enhancements( VALUE #( ( `ZENH_ORDER` ) ) ).
+
+    " When checking the shared action
+    DATA(problem) = guard->get_problem( get_shared_action( ) ).
+
+    " Then the problem identifies the missing enhancement
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = `added by the customer enhancement ZENH_SHIPPING, which is not included` ).
+  ENDMETHOD.
+
+
+  METHOD both_enhancements_are_allowed.
+    " Given a facade that includes both enhancements in one call
+    DATA(guard) = get_namespaced_guard( ).
+    guard->include_enhancements( VALUE #( ( `ZENH_ORDER` ) ( `ZENH_SHIPPING` ) ) ).
+
+    " When checking the shared action
+    DATA(problem) = guard->get_problem( get_shared_action( ) ).
+
+    " Then the facade may use it
     cl_abap_unit_assert=>assert_initial( problem ).
   ENDMETHOD.
 
 
-  METHOD empty_origin_keys_are_allowed.
-    " Given a customer association with an initial key
-    environment->insert_test_data( i_data = VALUE associations(
-        ( name = 'ZENH_ORDER' assoc_name = 'TO_ROOT' ) ) ).
+  METHOD inclusions_accumulate.
+    " Given a facade that includes the enhancements in separate calls
     DATA(guard) = get_namespaced_guard( ).
+    guard->include_enhancements( VALUE #( ( `ZENH_ORDER` ) ) ).
+    guard->include_enhancements( VALUE #( ( `ZENH_SHIPPING` ) ) ).
 
-    " When the entry has no origin keys
-    DATA(problem) = guard->get_problem( VALUE #( name       = `STATUS_LOG.TO_ROOT`
-                                                 type_names = VALUE #( ( `/BOBF/T_FRW_KEY` ) ) ) ).
+    " When checking the shared action
+    DATA(problem) = guard->get_problem( get_shared_action( ) ).
 
-    " Then the initial key cannot link the entry to the enhancement
+    " Then the second call has kept the first inclusion
     cl_abap_unit_assert=>assert_initial( problem ).
   ENDMETHOD.
 
 
-  METHOD second_key_finds_enhancement.
-    " Given an enhancement that added the dependent root to the host
-    insert_log_root( ).
+  METHOD sap_enhancement_is_allowed.
+    " Given a facade in a namespace without inclusions
     DATA(guard) = get_namespaced_guard( ).
 
-    " When only the second origin key identifies an enhancement
-    DATA(problem) = guard->get_problem( get_log_association( ) ).
+    " When an SAP enhancement added the action
+    DATA(problem) = guard->get_problem( get_standard_action( `OINSC_ORDER_ENH` ) ).
 
-    " Then the problem names the enhancement that added the root
-    cl_abap_unit_assert=>assert_equals(
-        act = problem
-        exp = `ZENH_STATUS is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
-  ENDMETHOD.
-
-
-  METHOD third_key_finds_enhancement.
-    " Given an enhancement that added the association to the dependent object's own business object
-    insert_order_association( ).
-    DATA(guard) = get_namespaced_guard( ).
-
-    " When only the third origin key identifies an enhancement
-    DATA(problem) = guard->get_problem( get_log_association( ) ).
-
-    " Then the problem names the enhancement that added the association
-    cl_abap_unit_assert=>assert_equals(
-        act = problem
-        exp = `ZENH_ORDER is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
-  ENDMETHOD.
-
-
-  METHOD unknown_origins_are_allowed.
-    " Given a facade in a namespace and an empty configuration
-    DATA(guard) = get_namespaced_guard( ).
-
-    " When all three origin keys of the association are unknown
-    DATA(problem) = guard->get_problem( get_log_association( ) ).
-
-    " Then the facade may use the association
+    " Then the facade may use it
     cl_abap_unit_assert=>assert_initial( problem ).
   ENDMETHOD.
 
 
-  METHOD first_matching_key_wins.
-    " Given separate customer enhancements for the dependent root and its association
-    insert_log_root( ).
-    insert_order_association( ).
+  METHOD partner_enhancement_is_allowed.
+    " Given a facade in a namespace without inclusions
     DATA(guard) = get_namespaced_guard( ).
 
-    " When the root key precedes the original association key
-    DATA(problem) = guard->get_problem( get_log_association( ) ).
+    " When a partner enhancement added the action
+    DATA(problem) = guard->get_problem( get_standard_action( `/PART/ENH_ORDER` ) ).
 
-    " Then the problem identifies the first enhancement in origin key order
-    cl_abap_unit_assert=>assert_equals(
-        act = problem
-        exp = `ZENH_STATUS is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
+    " Then the facade may use it
+    cl_abap_unit_assert=>assert_initial( problem ).
   ENDMETHOD.
 
 
-  METHOD name_precedes_definer.
-    " Given a customer action added by a customer enhancement
-    CONSTANTS copy_key TYPE /bobf/conf_key VALUE '00000000000000000000000000000008'.
-    environment->insert_test_data( i_data = VALUE actions(
-        ( name = 'ZENH_ORDER' act_key = copy_key act_name = 'YTM_A_COPY' ) ) ).
+  METHOD sap_enhancement_checks_class.
+    " Given an SAP enhancement with a customer action class
     DATA(guard) = get_namespaced_guard( ).
+    DATA(action) = get_standard_action( `OINSC_ORDER_ENH` ).
+    action-class_name = `ZCL_A_COPY`.
 
-    " When both the action name and the origin identify customer objects
-    DATA(problem) = guard->get_problem( VALUE #( name        = `ROOT.YTM_A_COPY`
-                                                 origin_keys = VALUE #( ( key = copy_key ) ) ) ).
+    " When a facade in a namespace checks the action
+    DATA(problem) = guard->get_problem( action ).
 
-    " Then the action name takes precedence
+    " Then the class still counts as a customer object
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = `ZCL_A_COPY is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
+  ENDMETHOD.
+
+
+  METHOD partner_checks_action_name.
+    " Given a partner enhancement with a customer action name
+    DATA(guard) = get_namespaced_guard( ).
+    DATA(action) = get_standard_action( `/PART/ENH_ORDER` ).
+    action-name = `ROOT.YTM_A_COPY`.
+
+    " When a facade in a namespace checks the action
+    DATA(problem) = guard->get_problem( action ).
+
+    " Then the action name still counts as a customer object
     cl_abap_unit_assert=>assert_equals(
         act = problem
         exp = `YTM_A_COPY is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
   ENDMETHOD.
 
 
-  METHOD definer_precedes_class.
-    " Given a neutral association name added by ZENH_ORDER
-    insert_order_association( ).
+  METHOD partner_checks_customer_type.
+    " Given a partner enhancement that uses a customer type
     DATA(guard) = get_namespaced_guard( ).
+    DATA(action) = get_standard_action( `/PART/ENH_ORDER` ).
+    action-type_names = VALUE #( ( `ZT_COPY` ) ).
 
-    " When the implementing class and a signature type are also customer objects
-    DATA(problem) = guard->get_problem( VALUE #( name        = `STATUS_LOG.TO_ROOT`
-                                                 origin_keys = VALUE #( ( key = order_association_key ) )
-                                                 class_name  = `ZCL_TO_ROOT`
-                                                 type_names  = VALUE #( ( `ZT_ORDER` ) ) ) ).
+    " When a facade in a namespace checks the action
+    DATA(problem) = guard->get_problem( action ).
 
-    " Then the enhancement takes precedence
+    " Then the type still counts as a customer object
     cl_abap_unit_assert=>assert_equals(
         act = problem
-        exp = `ZENH_ORDER is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
+        exp = `ZT_COPY is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
+  ENDMETHOD.
+
+
+  METHOD local_enhancement_is_rejected.
+    " Given a transportable facade that includes ZENH_ORDER
+    DATA(guard) = get_namespaced_guard( ).
+    guard->include_enhancements( VALUE #( ( `ZENH_ORDER` ) ) ).
+
+    " When the enhancement belongs to $TMP
+    DATA(problem) = guard->get_problem( get_order_action( `$TMP` ) ).
+
+    " Then the inclusion cannot make the enhancement transportable
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = `ZENH_ORDER is in the local package $TMP and would not be transported with /ABCD/CL_FACADE` ).
+  ENDMETHOD.
+
+
+  METHOD local_inclusion_is_allowed.
+    " Given a local facade that includes ZENH_ORDER
+    DATA(guard) = get_namespaced_guard( `$TMP` ).
+    guard->include_enhancements( VALUE #( ( `ZENH_ORDER` ) ) ).
+
+    " When the enhancement also belongs to $TMP
+    DATA(problem) = guard->get_problem( get_order_action( `$TMP` ) ).
+
+    " Then the facade may use the local enhancement
+    cl_abap_unit_assert=>assert_initial( problem ).
+  ENDMETHOD.
+
+
+  METHOD local_facade_needs_inclusion.
+    " Given a local facade without inclusions
+    DATA(guard) = get_namespaced_guard( `$TMP` ).
+
+    " When the enhancement also belongs to $TMP
+    DATA(problem) = guard->get_problem( get_order_action( `$TMP` ) ).
+
+    " Then the facade must still include the enhancement
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = missing_enhancement ).
+  ENDMETHOD.
+
+
+  METHOD local_sap_enhancement_fails.
+    " Given a transportable facade
+    DATA(guard) = get_namespaced_guard( ).
+
+    " When an SAP enhancement belongs to $TMP
+    DATA(problem) = guard->get_problem( get_standard_action( enhancement = `OINSC_ORDER_ENH`
+                                                             package     = `$TMP` ) ).
+
+    " Then the problem names the local SAP enhancement
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = `OINSC_ORDER_ENH is in the local package $TMP and would not be transported with /ABCD/CL_FACADE` ).
+  ENDMETHOD.
+
+
+  METHOD local_partner_enh_is_rejected.
+    " Given a transportable facade
+    DATA(guard) = get_namespaced_guard( ).
+
+    " When a partner enhancement belongs to a local package
+    DATA(problem) = guard->get_problem( get_standard_action( enhancement = `/PART/ENH_ORDER`
+                                                             package     = `$LOCAL` ) ).
+
+    " Then the problem names the local partner enhancement and its package
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = `/PART/ENH_ORDER is in the local package $LOCAL and would not be transported with /ABCD/CL_FACADE` ).
+  ENDMETHOD.
+
+
+  METHOD inclusion_checks_local_class.
+    " Given a transportable enhancement whose action class is local
+    environment->insert_test_data( i_data = VALUE directory_entries(
+        ( pgmid = 'R3TR' object = 'CLAS' obj_name = 'YCL_A_COPY' devclass = '$TMP' ) ) ).
+    DATA(guard) = get_namespaced_guard( ).
+    guard->include_enhancements( VALUE #( ( `ZENH_ORDER` ) ) ).
+
+    " When the facade checks the included action
+    DATA(problem) = guard->get_problem( get_copy_action( ) ).
+
+    " Then the local package of the class prevents transport
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = `YCL_A_COPY is in the local package $TMP and would not be transported with /ABCD/CL_FACADE` ).
+  ENDMETHOD.
+
+
+  METHOD customer_text_bo_is_rejected.
+    " Given a facade in a namespace
+    DATA(guard) = get_namespaced_guard( ).
+
+    " When a customer business object defines a neutrally named dependent object
+    DATA(problem) = guard->get_problem( VALUE #( name            = `TEXT.CONTENT`
+                                                 business_object = `ZBO_TEXT` ) ).
+
+    " Then the problem names the business object behind the text
+    cl_abap_unit_assert=>assert_equals(
+        act = problem
+        exp = `ZBO_TEXT is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
+  ENDMETHOD.
+
+
+  METHOD z_facade_allows_customer_bo.
+    " Given a customer facade
+    DATA(guard) = NEW zcl_bfw_facade_guard( facade_name = `ZCL_FACADE`
+                                            package     = `ZMAIN` ).
+
+    " When a customer business object defines the dependent object
+    DATA(problem) = guard->get_problem( VALUE #( name            = `TEXT.CONTENT`
+                                                 business_object = `ZBO_TEXT` ) ).
+
+    " Then the facade may use it
+    cl_abap_unit_assert=>assert_initial( problem ).
+  ENDMETHOD.
+
+
+  METHOD sap_text_bo_is_allowed.
+    " Given a dependent object defined by SAP
+    DATA(entry) = VALUE zcl_bfw_facade_guard=>entry( name            = `TEXT.CONTENT`
+                                                     business_object = `/BOBF/TEXT_COLLECTION` ).
+    DATA(namespace_guard) = get_namespaced_guard( ).
+    DATA(customer_guard) = NEW zcl_bfw_facade_guard( facade_name = `ZCL_FACADE`
+                                                     package     = `ZMAIN` ).
+
+    " When checking it for both kinds of facade
+    DATA(namespace_problem) = namespace_guard->get_problem( entry ).
+    DATA(customer_problem) = customer_guard->get_problem( entry ).
+
+    " Then both facades may use it
+    cl_abap_unit_assert=>assert_initial( namespace_problem ).
+    cl_abap_unit_assert=>assert_initial( customer_problem ).
   ENDMETHOD.
 
 
@@ -533,22 +657,6 @@ CLASS ltcl_facade_guard IMPLEMENTATION.
     cl_abap_unit_assert=>assert_equals(
         act = problem
         exp = `ZCL_TO_ROOT is a customer object (Y or Z), which /ABCD/CL_FACADE must not use` ).
-  ENDMETHOD.
-
-
-  METHOD customer_allows_enhancement.
-    " Given a customer facade and an association added by ZENH_ORDER
-    insert_order_association( ).
-    DATA(guard) = NEW zcl_bfw_facade_guard( facade_name = `ZCL_FACADE`
-                                            package     = `ZMAIN` ).
-
-    " When the association's origin key identifies the customer enhancement
-    DATA(problem) = guard->get_problem( VALUE #( name        = `STATUS_LOG.TO_ROOT`
-                                                 origin_keys = VALUE #( ( key = order_association_key ) )
-                                                 type_names  = VALUE #( ( `/BOBF/T_FRW_KEY` ) ) ) ).
-
-    " Then the customer facade may use the association
-    cl_abap_unit_assert=>assert_initial( problem ).
   ENDMETHOD.
 
 

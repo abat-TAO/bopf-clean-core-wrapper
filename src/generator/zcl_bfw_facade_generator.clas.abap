@@ -1,10 +1,12 @@
 "! Builds the model of a typed facade class for a classic BOPF business object from a selection: one method per
 "! selected node, association, alternative key, action or query, each delegating to ZIF_BFW_BUSINESS_OBJECT.
 "! The selection names entries one by one or by a pattern with * and +, e.g. all actions; exclusions and the
-"! dependent objects narrow the patterns down. ZCL_BFW_FACADE_GUARD keeps customer objects out of a facade with a
-"! namespace and local objects out of a facade that is transported. ZCL_BFW_FACADE_NAMING names methods whose names
-"! would be too long or taken, and the method names a facade already has stay unchanged when it is generated again.
-"! ZCL_BFW_FACADE_WRITER writes the model; problems in the selection are returned as errors, not raised.
+"! dependent objects narrow the patterns down. What customer enhancements added to the business object only gets into
+"! the facade if the selection includes these enhancements. ZCL_BFW_FACADE_GUARD keeps it out otherwise, and also other
+"! customer objects out of a facade with a namespace and local objects out of a facade that is transported.
+"! ZCL_BFW_FACADE_NAMING names methods whose names would be too long or taken, and the method names a facade already
+"! has stay unchanged when it is generated again. ZCL_BFW_FACADE_WRITER writes the model; problems in the selection are
+"! returned as errors, not raised.
 CLASS zcl_bfw_facade_generator DEFINITION
   PUBLIC
   FINAL
@@ -21,14 +23,16 @@ CLASS zcl_bfw_facade_generator DEFINITION
     CONSTANTS:
       "! Kinds of selection entries
       BEGIN OF kinds,
-        node             TYPE string VALUE `node`,
-        writable_node    TYPE string VALUE `writable_node`,
-        association      TYPE string VALUE `association`,
-        alternative_key  TYPE string VALUE `alternative_key`,
-        action           TYPE string VALUE `action`,
-        query            TYPE string VALUE `query`,
+        node                 TYPE string VALUE `node`,
+        writable_node        TYPE string VALUE `writable_node`,
+        association          TYPE string VALUE `association`,
+        alternative_key      TYPE string VALUE `alternative_key`,
+        action               TYPE string VALUE `action`,
+        query                TYPE string VALUE `query`,
         "! Limits the patterns to the dependent objects it names
-        dependent_object TYPE string VALUE `dependent_object`,
+        dependent_object     TYPE string VALUE `dependent_object`,
+        "! Lets the facade use what the customer enhancements it names added to the business object
+        customer_enhancement TYPE string VALUE `customer_enhancement`,
       END OF kinds.
 
     CONSTANTS:
@@ -41,7 +45,8 @@ CLASS zcl_bfw_facade_generator DEFINITION
 
     TYPES:
       "! One selection line: [exclude] kind name [= alias], e.g. association ROOT.ITEM = items. The name may be a
-      "! pattern with * and +, e.g. action * or exclude association *.TO_PARENT.
+      "! pattern with * and +, e.g. action * or exclude association *.TO_PARENT. The name of an enhancement is the one
+      "! in BOPF, e.g. customer_enhancement ZENH_ORDER.
       BEGIN OF selection_entry,
         kind      TYPE string,
         name      TYPE string,
@@ -128,7 +133,7 @@ CLASS zcl_bfw_facade_generator DEFINITION
 
     "! Splits selection lines of the form [exclude|auto] kind name [= alias] into entries. Kind and alias become lower
     "! case, the name upper case. Associations, alternative keys, actions and queries are named node.name unless the
-    "! name is a pattern; patterns, exclusions and dependent objects have no alias.
+    "! name is a pattern; patterns, exclusions, dependent objects and customer enhancements have no alias.
     METHODS parse_selection
       IMPORTING
         selection TYPE string_table
@@ -156,6 +161,24 @@ CLASS zcl_bfw_facade_generator DEFINITION
         name          TYPE csequence
       RETURNING
         VALUE(result) TYPE abap_bool.
+
+    "! Customer enhancements that a selection can include: those of the business object and of its dependent objects.
+    "! A business object that is not classic BOPF raises ZCX_BFW_ACCESS.
+    METHODS get_customer_enhancements
+      IMPORTING
+        business_object TYPE csequence
+      RETURNING
+        VALUE(result)   TYPE zcl_bfw_enhancements=>enhancements.
+
+    "! Customer enhancements that added entries of a selection. A facade whose selection does not include them, because
+    "! an earlier version of the generator took them without asking, needs them to keep its methods.
+    "! @parameter selection | Resolved selection of the facade if it has one, otherwise its selection
+    METHODS get_used_enhancements
+      IMPORTING
+        business_object TYPE csequence
+        selection       TYPE string_table
+      RETURNING
+        VALUE(result)   TYPE zcl_bfw_enhancements=>enhancements.
 
   PROTECTED SECTION.
   PRIVATE SECTION.
@@ -222,11 +245,17 @@ CLASS zcl_bfw_facade_generator DEFINITION
     CONSTANTS failed_keys_conversion TYPE string VALUE `    failed_keys = CORRESPONDING #( engine_failed_keys ).`.
 
     DATA metadata TYPE REF TO zcl_bfw_metadata.
+    DATA enhancements TYPE REF TO zcl_bfw_enhancements.
     DATA naming TYPE REF TO zcl_bfw_facade_naming.
     DATA guard TYPE REF TO zcl_bfw_facade_guard.
     DATA business_object_name TYPE string.
-    "! Selectable names of the business object per kind, read once per build
+    "! Selectable names of the business object per kind, read once per business object
     DATA kind_names_cache TYPE kind_name_lists.
+
+    "! Reads the metadata and the enhancements of a classic BOPF business object; any other one raises ZCX_BFW_ACCESS
+    METHODS load_business_object
+      IMPORTING
+        name TYPE csequence.
 
     "! Adds the entry of a selection line, or the problem of the line to the errors
     METHODS add_entry
@@ -251,6 +280,20 @@ CLASS zcl_bfw_facade_generator DEFINITION
         kind          TYPE string
       RETURNING
         VALUE(result) TYPE abap_bool.
+
+    "! Whether the entries of a kind get methods; the other kinds only say what the patterns and the facade may use
+    METHODS has_methods
+      IMPORTING
+        kind          TYPE string
+      RETURNING
+        VALUE(result) TYPE abap_bool.
+
+    "! Entries that get methods, i.e. no exclusions and none of a kind without methods
+    METHODS get_method_entries
+      IMPORTING
+        entries       TYPE selection_entries
+      RETURNING
+        VALUE(result) TYPE selection_entries.
 
     "! Explicit entries and the names their patterns find; explicit entries win over patterns
     METHODS expand
@@ -278,12 +321,26 @@ CLASS zcl_bfw_facade_generator DEFINITION
       RETURNING
         VALUE(result) TYPE abap_bool.
 
-    "! Every dependent object that the selection includes must exist
-    METHODS check_dependent_objects
+    "! Every dependent object and every customer enhancement that the selection includes must exist
+    METHODS check_included_names
       IMPORTING
         entries TYPE selection_entries
       CHANGING
         errors  TYPE string_table.
+
+    METHODS has_match
+      IMPORTING
+        names         TYPE string_table
+        pattern       TYPE string
+      RETURNING
+        VALUE(result) TYPE abap_bool.
+
+    "! Names of the customer enhancements that the selection includes; an exclusion wins
+    METHODS get_included_enhancements
+      IMPORTING
+        entries       TYPE selection_entries
+      RETURNING
+        VALUE(result) TYPE string_table.
 
     METHODS get_kind_names
       IMPORTING
@@ -314,6 +371,31 @@ CLASS zcl_bfw_facade_generator DEFINITION
         item          TYPE item
       RETURNING
         VALUE(result) TYPE string.
+
+    "! What the metadata says about an entry; empty for BOPF's framework actions, which are not selectable
+    METHODS get_selectable_name
+      IMPORTING
+        kind          TYPE string
+        name          TYPE string
+      RETURNING
+        VALUE(result) TYPE zcl_bfw_metadata=>selectable_name.
+
+    "! The node of an entry: the entry itself, or the node that its association, alternative key, action or query
+    "! belongs to
+    METHODS get_node_of_entry
+      IMPORTING
+        kind          TYPE string
+        name          TYPE string
+      RETURNING
+        VALUE(result) TYPE zcl_bfw_metadata=>selectable_name.
+
+    "! Enhancements that added an entry or its node
+    METHODS get_origins
+      IMPORTING
+        kind          TYPE string
+        name          TYPE string
+      RETURNING
+        VALUE(result) TYPE zcl_bfw_enhancements=>enhancements.
 
     "! Dictionary types in the signatures of methods, i.e. without the types of the engine's interface
     METHODS get_dictionary_types
@@ -530,7 +612,7 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
 
 
   METHOD build.
-    CLEAR: facade, errors, notes, kind_names_cache.
+    CLEAR: facade, errors, notes.
     parse_selection( EXPORTING selection = selection
                      IMPORTING entries   = DATA(entries)
                                errors    = errors ).
@@ -545,24 +627,21 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
       RETURN.
     ENDIF.
 
-    business_object_name = to_upper( condense( business_object ) ).
     guard = NEW #( facade_name = upper_class_name
                    package     = package ).
-    DATA(business_object_problem) = guard->get_problem( VALUE #( name = business_object_name ) ).
+    DATA(business_object_problem) = guard->get_problem( VALUE #( name = to_upper( condense( business_object ) ) ) ).
     IF business_object_problem IS NOT INITIAL.
       INSERT business_object_problem INTO TABLE errors.
       RETURN.
     ENDIF.
 
     TRY.
-        " The factory refuses business objects that are not classic BOPF
-        zcl_bfw_factory=>get_business_object( business_object_name ).
-        metadata = NEW #( /bobf/cl_frw_factory=>get_configuration(
-                            /bobf/cl_frw_factory=>query_bo( CONV #( business_object_name ) ) ) ).
-      CATCH zcx_bfw_access /bobf/cx_frw /bobf/cx_frw_contrct_violation INTO DATA(business_object_error).
+        load_business_object( business_object ).
+      CATCH zcx_bfw_access INTO DATA(business_object_error).
         INSERT business_object_error->get_text( ) INTO TABLE errors.
         RETURN.
     ENDTRY.
+    guard->include_enhancements( get_included_enhancements( entries ) ).
 
     facade = VALUE #( class_name      = upper_class_name
                       description     = |Generated facade of { business_object_name }|
@@ -592,6 +671,53 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
     compare_with_previous( EXPORTING previous = previous
                                      items    = items
                            CHANGING  notes    = notes ).
+  ENDMETHOD.
+
+
+  METHOD load_business_object.
+    CLEAR kind_names_cache.
+    business_object_name = to_upper( condense( name ) ).
+    TRY.
+        " The factory refuses business objects that are not classic BOPF
+        zcl_bfw_factory=>get_business_object( business_object_name ).
+        metadata = NEW #( /bobf/cl_frw_factory=>get_configuration(
+                            /bobf/cl_frw_factory=>query_bo( CONV #( business_object_name ) ) ) ).
+      CATCH /bobf/cx_frw /bobf/cx_frw_contrct_violation INTO DATA(error).
+        zcx_bfw_access=>raise_bopf_error( business_object = business_object_name
+                                          previous        = error ).
+    ENDTRY.
+
+    " A dependent object also has what enhancements added to its own business object
+    DATA(dependent_objects) = get_kind_names( kinds-dependent_object ).
+    DATA(business_objects) = VALUE string_table( FOR dependent_object IN dependent_objects ( dependent_object-info ) ).
+    INSERT business_object_name INTO TABLE business_objects.
+    enhancements = NEW #( business_objects ).
+  ENDMETHOD.
+
+
+  METHOD get_customer_enhancements.
+    load_business_object( business_object ).
+    result = enhancements->get_customer_enhancements( ).
+  ENDMETHOD.
+
+
+  METHOD get_used_enhancements.
+    IF get_customer_enhancements( business_object ) IS INITIAL.
+      RETURN.
+    ENDIF.
+    parse_selection( EXPORTING selection = selection
+                     IMPORTING entries   = DATA(entries) ).
+    DATA(method_entries) = get_method_entries( entries ).
+    LOOP AT method_entries ASSIGNING FIELD-SYMBOL(<entry>).
+      IF is_pattern( <entry>-name ) = abap_true.
+        CONTINUE.
+      ENDIF.
+      LOOP AT get_origins( kind = <entry>-kind
+                           name = <entry>-name ) ASSIGNING FIELD-SYMBOL(<origin>) WHERE is_customer = abap_true.
+        " The unique key keeps every enhancement once
+        INSERT <origin> INTO TABLE result.
+      ENDLOOP.
+    ENDLOOP.
   ENDMETHOD.
 
 
@@ -645,11 +771,11 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
     ELSEIF is_known_kind( entry-kind ) = abap_false.
       result = |unknown kind { entry-kind }|.
     ELSEIF entry-alias IS NOT INITIAL
-        AND ( entry-exclusion = abap_true OR entry-kind = kinds-dependent_object OR is_pattern( entry-name ) = abap_true ).
-      result = `a pattern, an exclusion or a dependent object has no alias`.
+        AND ( entry-exclusion = abap_true OR has_methods( entry-kind ) = abap_false OR is_pattern( entry-name ) = abap_true ).
+      result = `a pattern, an exclusion, a dependent object or a customer enhancement has no alias`.
     ELSEIF entry-automatic = abap_true AND entry-alias IS INITIAL.
       result = `an automatic name needs its alias`.
-    ELSEIF entry-kind <> kinds-node AND entry-kind <> kinds-writable_node AND entry-kind <> kinds-dependent_object
+    ELSEIF has_methods( entry-kind ) = abap_true AND entry-kind <> kinds-node AND entry-kind <> kinds-writable_node
         AND is_pattern( entry-name ) = abap_false AND entry-name NS `.`.
       result = |{ entry-kind } needs a name of the form node.name|.
     ENDIF.
@@ -657,9 +783,23 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
 
 
   METHOD is_known_kind.
+    result = xsdbool( has_methods( kind ) = abap_true
+                   OR kind = kinds-dependent_object OR kind = kinds-customer_enhancement ).
+  ENDMETHOD.
+
+
+  METHOD has_methods.
     result = xsdbool( kind = kinds-node OR kind = kinds-writable_node OR kind = kinds-association
-                   OR kind = kinds-alternative_key OR kind = kinds-action OR kind = kinds-query
-                   OR kind = kinds-dependent_object ).
+                   OR kind = kinds-alternative_key OR kind = kinds-action OR kind = kinds-query ).
+  ENDMETHOD.
+
+
+  METHOD get_method_entries.
+    LOOP AT entries ASSIGNING FIELD-SYMBOL(<entry>) WHERE exclusion = abap_false.
+      IF has_methods( <entry>-kind ) = abap_true.
+        INSERT <entry> INTO TABLE result.
+      ENDIF.
+    ENDLOOP.
   ENDMETHOD.
 
 
@@ -670,8 +810,9 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
 
   METHOD expand.
     CLEAR items.
+    DATA(method_entries) = get_method_entries( entries ).
     " Explicit entries first: a pattern does not add a name a second time
-    LOOP AT entries ASSIGNING FIELD-SYMBOL(<entry>) WHERE exclusion = abap_false AND kind <> kinds-dependent_object.
+    LOOP AT method_entries ASSIGNING FIELD-SYMBOL(<entry>).
       IF is_pattern( <entry>-name ) = abap_false.
         INSERT VALUE #( kind  = <entry>-kind
                         name  = <entry>-name
@@ -679,7 +820,7 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
                         rank  = get_kind_rank( <entry>-kind ) ) INTO TABLE items.
       ENDIF.
     ENDLOOP.
-    LOOP AT entries ASSIGNING <entry> WHERE exclusion = abap_false AND kind <> kinds-dependent_object.
+    LOOP AT method_entries ASSIGNING <entry>.
       IF is_pattern( <entry>-name ) = abap_true.
         add_pattern_items( EXPORTING pattern = <entry>
                                      entries = entries
@@ -687,8 +828,8 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
                                      errors  = errors ).
       ENDIF.
     ENDLOOP.
-    check_dependent_objects( EXPORTING entries = entries
-                             CHANGING  errors  = errors ).
+    check_included_names( EXPORTING entries = entries
+                          CHANGING  errors  = errors ).
   ENDMETHOD.
 
 
@@ -743,16 +884,47 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
   ENDMETHOD.
 
 
-  METHOD check_dependent_objects.
+  METHOD check_included_names.
     DATA(dependent_objects) = get_kind_names( kinds-dependent_object ).
-    LOOP AT entries ASSIGNING FIELD-SYMBOL(<entry>) WHERE kind = kinds-dependent_object AND exclusion = abap_false.
-      LOOP AT dependent_objects TRANSPORTING NO FIELDS WHERE name CP <entry>-name.
-        EXIT.
-      ENDLOOP.
-      IF sy-subrc <> 0.
+    DATA(object_names) = VALUE string_table( FOR dependent_object IN dependent_objects ( dependent_object-name ) ).
+    DATA(customer_enhancements) = enhancements->get_customer_enhancements( ).
+    DATA(enhancement_names) = VALUE string_table( FOR enhancement IN customer_enhancements ( enhancement-name ) ).
+
+    LOOP AT entries ASSIGNING FIELD-SYMBOL(<entry>) WHERE exclusion = abap_false.
+      IF <entry>-kind = kinds-dependent_object
+          AND has_match( names   = object_names
+                         pattern = <entry>-name ) = abap_false.
         INSERT |Line "{ <entry>-kind } { <entry>-name }": matches no dependent object of { business_object_name }|
                INTO TABLE errors.
       ENDIF.
+      " Including all of them is no mistake if there are none
+      IF <entry>-kind = kinds-customer_enhancement AND <entry>-name <> `*`
+          AND has_match( names   = enhancement_names
+                         pattern = <entry>-name ) = abap_false.
+        INSERT |Line "{ <entry>-kind } { <entry>-name }": matches no customer enhancement of { business_object_name }|
+               INTO TABLE errors.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD has_match.
+    LOOP AT names TRANSPORTING NO FIELDS WHERE table_line CP pattern.
+      result = abap_true.
+      RETURN.
+    ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD get_included_enhancements.
+    DATA(customer_enhancements) = enhancements->get_customer_enhancements( ).
+    LOOP AT entries ASSIGNING FIELD-SYMBOL(<included>) WHERE kind = kinds-customer_enhancement AND exclusion = abap_false.
+      result = VALUE #( BASE result
+                        FOR enhancement IN customer_enhancements WHERE ( name CP <included>-name )
+                        ( enhancement-name ) ).
+    ENDLOOP.
+    LOOP AT entries ASSIGNING FIELD-SYMBOL(<excluded>) WHERE kind = kinds-customer_enhancement AND exclusion = abap_true.
+      DELETE result WHERE table_line CP <excluded>-name.
     ENDLOOP.
   ENDMETHOD.
 
@@ -795,22 +967,58 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
 
 
   METHOD get_item_problem.
-    " BOPF's framework actions are not selectable, so nothing is known about them here
-    DATA(names) = get_kind_names( item-kind ).
-    DATA(selectable_name) = VALUE zcl_bfw_metadata=>selectable_name( names[ name = item-name ] OPTIONAL ).
+    DATA(selectable_name) = get_selectable_name( kind = item-kind
+                                                 name = item-name ).
+    DATA(node) = get_node_of_entry( kind = item-kind
+                                    name = item-name ).
+    DATA(dependent_objects) = get_kind_names( kinds-dependent_object ).
     TRY.
         DATA(entry_methods) = get_entry_methods( VALUE #( kind = item-kind
                                                           name = item-name ) ).
-        DATA(problem) = guard->get_problem( VALUE #( name        = item-name
-                                                     origin_keys = selectable_name-origin_keys
-                                                     class_name  = selectable_name-class_name
-                                                     type_names  = get_dictionary_types( entry_methods ) ) ).
+        " An entry needs the rows of its node, also if their type is not in the signature
+        DATA(type_names) = VALUE string_table( ( LINES OF get_dictionary_types( entry_methods ) )
+                                               ( node-info ) ).
+        DATA(problem) = guard->get_problem(
+                          VALUE #( name            = item-name
+                                   enhancements    = get_origins( kind = item-kind
+                                                                  name = item-name )
+                                   business_object = VALUE #( dependent_objects[ name = node-dependent_object ]-info
+                                                              OPTIONAL )
+                                   class_name      = selectable_name-class_name
+                                   type_names      = type_names ) ).
       CATCH zcx_bfw_access INTO DATA(error).
         problem = error->get_text( ).
     ENDTRY.
     IF problem IS NOT INITIAL.
       result = |{ item-kind } { item-name }: { problem }|.
     ENDIF.
+  ENDMETHOD.
+
+
+  METHOD get_selectable_name.
+    DATA(names) = get_kind_names( kind ).
+    result = VALUE #( names[ name = name ] OPTIONAL ).
+  ENDMETHOD.
+
+
+  METHOD get_node_of_entry.
+    DATA(node_name) = name.
+    IF kind <> kinds-node AND kind <> kinds-writable_node.
+      split_member( EXPORTING name = name
+                    IMPORTING node = node_name ).
+    ENDIF.
+    result = get_selectable_name( kind = kinds-node
+                                  name = node_name ).
+  ENDMETHOD.
+
+
+  METHOD get_origins.
+    DATA(selectable_name) = get_selectable_name( kind = kind
+                                                 name = name ).
+    DATA(node) = get_node_of_entry( kind = kind
+                                    name = name ).
+    result = enhancements->get_origins( VALUE #( ( LINES OF selectable_name-origin_keys )
+                                                 ( LINES OF node-origin_keys ) ) ).
   ENDMETHOD.
 
 
@@ -860,10 +1068,9 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
   METHOD get_previous_subjects.
     parse_selection( EXPORTING selection = previous
                      IMPORTING entries   = DATA(previous_entries) ).
+    DATA(method_entries) = get_method_entries( previous_entries ).
     " An own alias is not kept: if the selection still has it, it wins anyway; if not, it was removed on purpose
-    LOOP AT previous_entries ASSIGNING FIELD-SYMBOL(<previous>)
-         WHERE exclusion = abap_false AND kind <> kinds-dependent_object
-           AND ( alias IS INITIAL OR automatic = abap_true ).
+    LOOP AT method_entries ASSIGNING FIELD-SYMBOL(<previous>) WHERE alias IS INITIAL OR automatic = abap_true.
       IF is_pattern( <previous>-name ) = abap_false.
         INSERT VALUE #( kind      = <previous>-kind
                         name      = <previous>-name
@@ -995,8 +1202,8 @@ CLASS zcl_bfw_facade_generator IMPLEMENTATION.
   METHOD get_previous_method_names.
     parse_selection( EXPORTING selection = previous
                      IMPORTING entries   = DATA(previous_entries) ).
-    LOOP AT previous_entries ASSIGNING FIELD-SYMBOL(<previous>)
-         WHERE exclusion = abap_false AND kind <> kinds-dependent_object.
+    DATA(method_entries) = get_method_entries( previous_entries ).
+    LOOP AT method_entries ASSIGNING FIELD-SYMBOL(<previous>).
       IF is_pattern( <previous>-name ) = abap_false.
         INSERT LINES OF get_method_names(
                           kind       = <previous>-kind

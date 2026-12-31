@@ -61,6 +61,7 @@ select-option is one kind of entry, one entry per line:
 | **Actions** | `NODE.ACTION` | `ROOT.DELIVER` |
 | **Queries** | `NODE.QUERY` | `ROOT.SELECT_ALL` |
 | **Dependent objects** | the name of a dependent object; limits the [patterns](#patterns) | `ROOT_LONG_TEXT` |
+| **Include customer enhancements** | the name of a [customer enhancement](#customer-enhancements); lets the facade use what it added to the business object | `ZENH_TOR` |
 
 A select-option holds any number of entries: the arrow button next to the field opens the multiple selection, one
 entry per line on the tab "Select Single Values":
@@ -78,8 +79,9 @@ Rules for the entries:
   `read_items` instead of `read_root_item`. An alias consists of letters, digits and underscores.
 - **F4 help** on every select-option lists the names of the business object entered above (no Enter needed) with an
   info column: the node table type, the target node of an association, the table type of an alternative key, the
-  parameter and result types of an action, the selection structure of a query, or the business object of a
-  dependent object. Choose one or several; they are added without duplicates and without an alias.
+  parameter and result types of an action, the selection structure of a query, the business object of a dependent
+  object, or what a customer enhancement enhances and its package. Choose one or several; they are added without
+  duplicates and without an alias.
 - F4 and patterns list only the business object's own actions, not BOPF's framework actions such as `LOCK_ROOT` or
   `SAVE_ROOT`: the facade's `create_`, `update_` and `delete_` methods, the engine's read for update and the
   transaction cover them. An entry such as `ROOT.LOCK_ROOT` still works.
@@ -107,23 +109,51 @@ method `GET_RESOLVED_SELECTION`.
 
 ## Customer and local objects
 
-A pattern also finds what enhancements in your system added to the business object: nodes and actions of a customer
-project, or something that somebody only tries out in a local package. In a system without them, their methods fail,
-and if one of their data types is missing, the whole facade does not compile. So the generator keeps them out,
-depending on the facade:
+F4 and patterns also find what enhancements in your system added to the business object: nodes and actions of a
+customer project, or something that somebody only tries out in a local package. In a system without them, their methods
+fail, and if one of their data types is missing, the whole facade does not compile. So the generator keeps such objects
+out unless you ask for them.
 
-| Facade class | Customer objects (Y or Z) | Local objects (package `$...`) |
+What a pattern finds and the facade must not use is left out, and the result lists it with the reason. An entry that
+you enter by its name is an error then: nothing is generated.
+
+### Customer enhancements
+
+An enhancement whose name in BOPF starts with Y or Z is a customer enhancement. What it added to the business object, or
+to one of its dependent objects, only gets into a facade if you name the enhancement in **Include customer
+enhancements**. This holds for every facade, whatever its own name is:
+
+| Include customer enhancements | The facade can use what was added by |
+| --- | --- |
+| empty | no customer enhancement |
+| `ZENH_TOR` | `ZENH_TOR` |
+| `Z*` | all enhancements that start with Z |
+| `*` | all customer enhancements |
+
+- The field adds no methods itself: the patterns and entries of the other select-options decide which methods the facade
+  gets. `*` in **Actions** together with `ZENH_TOR` generates the actions of the business object and those that
+  `ZENH_TOR` added.
+- The tab "Exclude Single Values" leaves enhancements out again: `*` together with `ZENH_TEST` on that tab includes all
+  but this one.
+- Enhancements of SAP or a partner, i.e. all others, are always included.
+- Two enhancements can add an action with the same name to the same node. BOPF decides which one runs, so the facade
+  gets this action only if you include all customer enhancements that added it.
+
+### Other customer objects and local objects
+
+For everything else, the name and the package of the facade decide:
+
+| Facade class | Other customer objects (Y or Z) | Local objects (package `$...`) |
 | --- | --- | --- |
 | In a namespace, e.g. `/ABCD/CL_TOR_READ` | left out | left out, unless the facade is local itself |
 | `Z...` or `Y...`, e.g. `ZCL_TOR_READ` | allowed | left out, unless the facade is local itself |
 
-- An entry is a **customer object** if an enhancement whose name starts with Y or Z added it to the business object or
-  to one of its dependent objects, or if its class, a type in the signature of its method or a part of its name starts
-  with Y or Z. Names that a business object of SAP or a partner uses itself do not count, e.g. `YARD_TASK` in SAP Yard
-  Logistics.
-- An entry is **local** if its class or a type in the signature of its method is in a local package.
-- What a pattern finds is left out, and the result lists it with the reason. An entry that you enter by its name is an
-  error, and so is a customer business object for a facade in a namespace: nothing is generated.
+- An entry that no included customer enhancement added is a **customer object** if its class, a data type that its
+  method needs, the business object behind its dependent object or a part of its name starts with Y or Z. Names that a
+  business object of SAP or a partner uses itself do not count, e.g. `YARD_TASK` in SAP Yard Logistics. A customer
+  business object itself is an error for a facade in a namespace.
+- An entry is **local** if the enhancement that added it, its class or a data type that its method needs is in a local
+  package. So a facade that is transported cannot include a local enhancement.
 - The wrapper's own objects are not checked. For a facade in a namespace, import the wrapper into the namespace too,
   see "Other object names" in the [README](../README.md#quick-start).
 
@@ -320,9 +350,9 @@ Two optional additions in each run:
   account for most of the automatic names.
 - **Associations**, tab "Exclude Single Values": `*.TO_PARENT` and `*.TO_ROOT`, if you navigate only downwards.
 
-The patterns also cover what customer enhancements added to the transportation order in your system. In a namespace,
-e.g. as `/ABCD/CL_TOR_ACTIONS`, the facades leave it out, see
-[Customer and local objects](#customer-and-local-objects).
+What customer enhancements in your system added to the transportation order is not in these facades. To use it, name
+the enhancements in **Include customer enhancements**, e.g. `ZENH_TOR`, or enter `*` for all of them; see
+[Customer enhancements](#customer-enhancements).
 
 Calling them:
 
@@ -346,6 +376,10 @@ methods keep theirs.
    generated.
 3. Change the entries, or keep them after an upgrade, and press F8. The report replaces the class and activates it.
 
+Earlier versions of the generator had no field **Include customer enhancements**: a facade that starts with Z or Y got
+everything the customer enhancements had added. When you load such a facade, the report fills the field with the
+enhancements that the facade uses, so it keeps its methods. Remove a name to drop what this enhancement added.
+
 Every method keeps its name, also a name the generator gave, unless you give its entry an alias or remove the alias
 it had; only new entries are named. After an upgrade, the patterns pick up the names the business object has
 gained, and the methods of names it lost disappear. The result list shows both, so you know which callers to check.
@@ -364,17 +398,19 @@ from the order of the selection.
 | `Class name ... must have 1 to 30 characters` | Choose a shorter class name. |
 | `Line "..." does not have the form: kind name [= alias]` | Check the entry: names consist of letters, digits, `_`, `/` and `.`, patterns also of `*` and `+`; an alias of letters, digits and `_`. |
 | `Line "...": association needs a name of the form node.name` (also for alternative keys, actions and queries) | Put the node in front: `ROOT.ITEM`. |
-| `Line "...": a pattern, an exclusion or a dependent object has no alias` | Remove the alias. To name one method of a pattern, add its name as an entry of its own with the alias. |
+| `Line "...": a pattern, an exclusion, a dependent object or a customer enhancement has no alias` | Remove the alias. To name one method of a pattern, add its name as an entry of its own with the alias. |
 | `Line "...": the pattern matches no name of ...` | Check the pattern with F4; `*` and `+` are its only wildcards. |
 | `Line "dependent_object ...": matches no dependent object of ...` | Check the name with F4 on **Dependent objects**. |
+| `Line "customer_enhancement ...": matches no customer enhancement of ...` | Check the name with F4 on **Include customer enhancements**. Enhancements of SAP or a partner are always included and not listed there. |
 | `...: option ... is not supported; enter single values or patterns` | Use the tabs "Select Single Values" and "Exclude Single Values", not ranges or comparisons. |
 | `Business object ... does not exist` | Check the name in field Business object, e.g. in `BOBX`. |
 | `Business object ... is a RAP BO; only classic BOPF is supported` / `... is CDS-based; ...` | The business object is not classic BOPF; the wrapper does not support it. |
 | `<entry>: Node ... does not exist in business object ...` | Check the name with F4. Nodes of a dependent object need their delegated node: `TEXTCOLLECTION.TEXT`. |
 | `<entry>: Node name ... is ambiguous in business object ...` | Qualify the node with its delegated node. |
 | `<entry>: Association ... does not exist at node ...` (also alternative key, action, query) | The name does not exist at that node; check it with F4. |
-| `<entry>: ... is a customer object (Y or Z), which ... must not use` (without an entry: the business object) | A facade in a namespace uses no [customer objects](#customer-and-local-objects); the text names the enhancement, class, type or name that starts with Y or Z. Remove the entry, or select it in a facade of its own that starts with Z or Y. |
-| `<entry>: ... is in the local package ... and would not be transported with ...` | Remove the entry, move the object to a transportable package, or generate the facade into a local package. |
+| `<entry>: added by the customer enhancement ..., which is not included` | Name the enhancement in **Include customer enhancements**, or remove the entry; see [Customer enhancements](#customer-enhancements). |
+| `<entry>: ... is a customer object (Y or Z), which ... must not use` (without an entry: the business object) | A facade in a namespace uses no [other customer objects](#other-customer-objects-and-local-objects); the text names the business object, class, type or name that starts with Y or Z. Remove the entry, or select it in a facade of its own that starts with Z or Y. |
+| `<entry>: ... is in the local package ... and would not be transported with ...` | Remove the entry, move the enhancement, class or type to a transportable package, or generate the facade into a local package. |
 | `Method name ... is longer than 30 characters; shorten its alias` | Choose a shorter alias; without an alias the generator names the entry itself. |
 | `Method name ... is generated twice; change the alias of one of its entries` | An alias gives a name that another entry has; change one of the aliases. |
 | `A package is needed` / `Package ... needs a transport request` | Fill in Package, and for a transportable package a request. |

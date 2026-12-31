@@ -80,7 +80,8 @@ CLASS zcl_bfw_metadata DEFINITION
         "! Class behind an association, action or query, if it has one
         class_name       TYPE string,
         "! Keys that lead to the business object or enhancement that added the entry: its own key and, in a dependent
-        "! object, the key of the object's root and the key that the entry has in the object's own business object
+        "! object, the key of the object's root and the key that the entry has in the object's own business object. If
+        "! enhancements add several entries with this name, the keys of all of them: BOPF decides which one it takes.
         origin_keys      TYPE /bobf/t_frw_key,
       END OF selectable_name,
       selectable_names TYPE SORTED TABLE OF selectable_name WITH UNIQUE KEY name.
@@ -270,6 +271,13 @@ CLASS zcl_bfw_metadata DEFINITION
     METHODS get_selectable_dependent_objs
       RETURNING
         VALUE(result) TYPE selectable_names.
+
+    "! Adds an entry; if there already is one with this name, only its origin keys are added
+    METHODS add_selectable_name
+      IMPORTING
+        name  TYPE selectable_name
+      CHANGING
+        names TYPE selectable_names.
 
     "! Dependent object of a node, see NODE_ENTRY
     METHODS get_dependent_object
@@ -681,17 +689,20 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
                    OR target-node_type = /bobf/if_conf_c=>sc_node_type_bo ).
         CONTINUE.
       ENDIF.
-      INSERT VALUE #( name             = |{ source_name }.{ <association_configuration>-assoc_name }|
-                      info             = get_association_target_name(
-                                           target                     = target
-                                           association_configurations = association_configurations )
-                      dependent_object = get_dependent_object( <association_configuration>-source_node_key )
-                      class_name       = <association_configuration>-assoc_class
-                      origin_keys      = get_origin_keys(
-                                           content_category = /bobf/if_conf_c=>sc_content_ass
-                                           entry_key        = <association_configuration>-assoc_key
-                                           node_key         = <association_configuration>-source_node_key ) )
-             INTO TABLE result.
+      add_selectable_name(
+        EXPORTING
+          name  = VALUE #( name             = |{ source_name }.{ <association_configuration>-assoc_name }|
+                           info             = get_association_target_name(
+                                                target                     = target
+                                                association_configurations = association_configurations )
+                           dependent_object = get_dependent_object( <association_configuration>-source_node_key )
+                           class_name       = <association_configuration>-assoc_class
+                           origin_keys      = get_origin_keys(
+                                                content_category = /bobf/if_conf_c=>sc_content_ass
+                                                entry_key        = <association_configuration>-assoc_key
+                                                node_key         = <association_configuration>-source_node_key ) )
+        CHANGING
+          names = result ).
     ENDLOOP.
   ENDMETHOD.
 
@@ -722,13 +733,16 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
     LOOP AT altkey_configurations ASSIGNING FIELD-SYMBOL(<altkey_configuration>).
       node_name = get_selectable_node_name( <altkey_configuration>-node_key ).
       IF node_name IS NOT INITIAL.
-        INSERT VALUE #( name             = |{ node_name }.{ <altkey_configuration>-altkey_name }|
-                        info             = <altkey_configuration>-data_table_type
-                        dependent_object = get_dependent_object( <altkey_configuration>-node_key )
-                        origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_alk
-                                                            entry_key        = <altkey_configuration>-altkey_key
-                                                            node_key         = <altkey_configuration>-node_key ) )
-               INTO TABLE result.
+        add_selectable_name(
+          EXPORTING
+            name  = VALUE #( name             = |{ node_name }.{ <altkey_configuration>-altkey_name }|
+                             info             = <altkey_configuration>-data_table_type
+                             dependent_object = get_dependent_object( <altkey_configuration>-node_key )
+                             origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_alk
+                                                                 entry_key        = <altkey_configuration>-altkey_key
+                                                                 node_key         = <altkey_configuration>-node_key ) )
+          CHANGING
+            names = result ).
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -753,14 +767,17 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
       ELSEIF <action_configuration>-export_param_s IS NOT INITIAL.
         info = condense( |{ info } -> { <action_configuration>-export_param_s }| ).
       ENDIF.
-      INSERT VALUE #( name             = |{ node_name }.{ <action_configuration>-act_name }|
-                      info             = info
-                      dependent_object = get_dependent_object( <action_configuration>-node_key )
-                      class_name       = <action_configuration>-act_class
-                      origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_act
-                                                          entry_key        = <action_configuration>-act_key
-                                                          node_key         = <action_configuration>-node_key ) )
-             INTO TABLE result.
+      add_selectable_name(
+        EXPORTING
+          name  = VALUE #( name             = |{ node_name }.{ <action_configuration>-act_name }|
+                           info             = info
+                           dependent_object = get_dependent_object( <action_configuration>-node_key )
+                           class_name       = <action_configuration>-act_class
+                           origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_act
+                                                               entry_key        = <action_configuration>-act_key
+                                                               node_key         = <action_configuration>-node_key ) )
+        CHANGING
+          names = result ).
     ENDLOOP.
   ENDMETHOD.
 
@@ -772,14 +789,17 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
     LOOP AT query_configurations ASSIGNING FIELD-SYMBOL(<query_configuration>).
       node_name = get_selectable_node_name( <query_configuration>-node_key ).
       IF node_name IS NOT INITIAL.
-        INSERT VALUE #( name             = |{ node_name }.{ <query_configuration>-query_name }|
-                        info             = <query_configuration>-data_type
-                        dependent_object = get_dependent_object( <query_configuration>-node_key )
-                        class_name       = <query_configuration>-query_class
-                        origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_qry
-                                                            entry_key        = <query_configuration>-query_key
-                                                            node_key         = <query_configuration>-node_key ) )
-               INTO TABLE result.
+        add_selectable_name(
+          EXPORTING
+            name  = VALUE #( name             = |{ node_name }.{ <query_configuration>-query_name }|
+                             info             = <query_configuration>-data_type
+                             dependent_object = get_dependent_object( <query_configuration>-node_key )
+                             class_name       = <query_configuration>-query_class
+                             origin_keys      = get_origin_keys( content_category = /bobf/if_conf_c=>sc_content_qry
+                                                                 entry_key        = <query_configuration>-query_key
+                                                                 node_key         = <query_configuration>-node_key ) )
+          CHANGING
+            names = result ).
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
@@ -795,6 +815,16 @@ CLASS zcl_bfw_metadata IMPLEMENTATION.
                         origin_keys      = VALUE #( ( key = <node>-key ) ) ) INTO TABLE result.
       ENDIF.
     ENDLOOP.
+  ENDMETHOD.
+
+
+  METHOD add_selectable_name.
+    ASSIGN names[ name = name-name ] TO FIELD-SYMBOL(<existing_name>).
+    IF sy-subrc = 0.
+      INSERT LINES OF name-origin_keys INTO TABLE <existing_name>-origin_keys.
+    ELSE.
+      INSERT name INTO TABLE names.
+    ENDIF.
   ENDMETHOD.
 
 
